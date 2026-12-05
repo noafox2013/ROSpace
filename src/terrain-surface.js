@@ -82,26 +82,31 @@ const surfaceShader = /* glsl */ `
   }
 `;
 
-export function createTerrainSurfaceMaterial() {
+export function createTerrainSurfaceMaterial({ iceBiomes = false } = {}) {
   const texture=createSurfaceTexture();
   const viewOrigin={value:new THREE.Vector3()};
   const material=new THREE.MeshStandardMaterial({roughness:0.96,metalness:0,vertexColors:true,transparent:true,depthWrite:true});
+  const iceVarying = iceBiomes ? 'varying float terrainIce;' : '';
   material.userData.viewOrigin=viewOrigin;
   material.onBeforeCompile=shader => {
     shader.uniforms.terrainViewOrigin=viewOrigin;
     shader.uniforms.terrainSurface={value:texture.surface};
     shader.uniforms.terrainNormals={value:texture.normals};
     shader.vertexShader=shader.vertexShader.replace('#include <common>', `#include <common>
-      varying vec3 terrainWorldPosition;`);
+      varying vec3 terrainWorldPosition;
+      ${iceVarying}
+      ${iceBiomes ? 'attribute float iceCoverage;' : ''}`);
     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-      terrainWorldPosition=(modelMatrix*vec4(position,1.0)).xyz;`);
-    shader.fragmentShader=shader.fragmentShader.replace('#include <common>', `#include <common>\n${surfaceShader}`);
+      terrainWorldPosition=(modelMatrix*vec4(position,1.0)).xyz;
+      ${iceBiomes ? 'terrainIce=iceCoverage;' : ''}`);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>', `#include <common>\n${surfaceShader}\n${iceVarying}`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>', /* glsl */ `
       #include <color_fragment>
       float coverage=1.0-smoothstep(${TERRAIN_FADE_START.toFixed(1)},${TERRAIN_FADE_END.toFixed(1)},length(terrainWorldPosition.xz-terrainViewOrigin.xz));
       coverage*=1.0-smoothstep(500.0,800.0,length(vViewPosition));
       if (coverage<=0.0) discard;
       diffuseColor.a*=coverage;
+      float ice=${iceBiomes ? 'terrainIce' : '0.0'};
       vec2 soilP=terrainWorldPosition.xz;
       float soilMacro=soilFbm(soilP*0.075);
       float soilPatch=soilNoise(soilP*0.24+vec2(19.0,-7.0));
@@ -112,29 +117,35 @@ export function createTerrainSurfaceMaterial() {
       float texelFootprint=max(length(dFdx(soilP*0.25)),length(dFdy(soilP*0.25)))*1024.0;
       float grainFilter=1.0-smoothstep(0.35,1.6,texelFootprint);
       float pebbleFilter=1.0-smoothstep(3.0,10.0,texelFootprint);
-      float gravel=surfaceDetail.g*gravelMask*pebbleFilter;
-      float coarseGravel=scatteredDetail.g*gravelMask*0.42*pebbleFilter;
+      float gravel=surfaceDetail.g*gravelMask*pebbleFilter*(1.0-ice*0.87);
+      float coarseGravel=scatteredDetail.g*gravelMask*0.42*pebbleFilter*(1.0-ice*0.87);
       float claySeam=abs(soilFbm(soilP*2.0)-0.47);
       float seamPixel=fwidth(claySeam);
       float cracks=(1.0-smoothstep(0.005,max(0.025,seamPixel*1.5),claySeam))*clayMask
         *(1.0-smoothstep(0.025,0.12,seamPixel));
       float nearDetail=1.0-smoothstep(35.0,130.0,length(vViewPosition));
+      float ripplePhase=dot(soilP,vec2(10.5,4.8))+soilMacro*12.0+soilPatch*3.5;
+      float ripples=(1.0-smoothstep(0.36,1.25,fwidth(ripplePhase)))
+        *smoothstep(0.33,0.65,soilPatch)*(1.0-clayMask)*nearDetail*(1.0-ice);
       vec3 sandTint=diffuseColor.rgb*vec3(1.06,1.18,1.28);
       vec3 clayTint=diffuseColor.rgb*vec3(0.96,1.06,1.16);
-      diffuseColor.rgb=mix(sandTint,clayTint,clayMask*0.65);
-      diffuseColor.rgb*=0.75+soilMacro*0.42+soilPatch*0.12;
+      diffuseColor.rgb=mix(mix(sandTint,clayTint,clayMask*0.65),diffuseColor.rgb,ice);
+      diffuseColor.rgb*=mix(0.75+soilMacro*0.42+soilPatch*0.12,0.9+soilMacro*0.18,ice);
       float stoneTone=mix(0.52,1.22,surfaceDetail.b);
       diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*stoneTone,gravel*0.9*nearDetail);
       diffuseColor.rgb*=1.0-coarseGravel*0.2-cracks*0.28*nearDetail;
       diffuseColor.rgb*=1.0+(surfaceDetail.r-0.5)*0.1*nearDetail*grainFilter;
+      diffuseColor.rgb*=1.0+sin(ripplePhase)*ripples*0.055;
       vec4 fineSlopes=(texture2D(terrainNormals,soilP*0.25)*255.0-128.0)/127.0;
       vec2 coarseSlopes=(texture2D(terrainNormals,mat2(0.8,-0.6,0.6,0.8)*soilP*0.173+0.31).rg*255.0-128.0)/127.0;
       coarseSlopes=vec2(0.8*coarseSlopes.x-0.6*coarseSlopes.y,0.6*coarseSlopes.x+0.8*coarseSlopes.y);
       vec2 groundSlope=((fineSlopes.rg+coarseSlopes*0.55)*gravelMask*pebbleFilter
-        +fineSlopes.ba*grainFilter)*nearDetail;
+        +fineSlopes.ba*grainFilter)*nearDetail*(1.0-ice*0.78);
+      groundSlope-=vec2(0.075,0.035)*cos(ripplePhase)*ripples;
     `);
     shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor=clamp(0.96-surfaceDetail.b*gravel*0.19+cracks*0.04,0.78,1.0);`);
+      float dryRoughness=clamp(0.96-surfaceDetail.b*gravel*0.19+cracks*0.04,0.78,1.0);
+      roughnessFactor=mix(dryRoughness,mix(0.54,0.86,smoothstep(0.35,0.68,soilMacro)),ice);`);
     shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>', /* glsl */ `
       #include <normal_fragment_maps>
       vec3 worldX=mat3(viewMatrix)*vec3(1.0,0.0,0.0);
@@ -144,6 +155,6 @@ export function createTerrainSurfaceMaterial() {
       normal=normalize(normal+soilTangentX*groundSlope.x+soilTangentZ*groundSlope.y);
     `);
   };
-  material.customProgramCacheKey=()=>'layered-desert-soil-v3';
+  material.customProgramCacheKey=()=>iceBiomes ? 'layered-soil-with-ice' : 'layered-desert-soil';
   return material;
 }

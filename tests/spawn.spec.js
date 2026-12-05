@@ -1,11 +1,12 @@
 import { test, expect } from '@playwright/test';
 
-test('new runs spawn beside the spacecraft while saved positions and death checkpoints are preserved', async ({ page }) => {
+test('new runs spawn beside the spacecraft and deaths respawn beside the base', async ({ page }) => {
   test.setTimeout(150000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.setViewportSize({ width: 800, height: 600 });
   await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 1;
     let lock = null;
     Object.defineProperty(document, 'pointerLockElement', { get: () => lock });
     HTMLCanvasElement.prototype.requestPointerLock = async function () { lock = this; document.dispatchEvent(new Event('pointerlockchange')); };
@@ -19,7 +20,8 @@ test('new runs spawn beside the spacecraft while saved positions and death check
         read() { return {x:ship.position.x, z:ship.position.z,
           distance:Math.hypot(ship.position.x-spacecraft.group.position.x,ship.position.z-spacecraft.group.position.z),
           entrance:spacecraft.nearEntrance(ship.position), height:state.flightHeight}; },
-        die() { gameOver('Spawn test'); },
+        die() { gameOver('Spawn test'); updatePlayerDeaths(2); },
+        atRespawn() { return ship.position.distanceTo(respawnPosition(0)) < 0.01; },
         saveElsewhere() {
           ship.position.set(900,terrainHeight(900,900)+playerGroundOffset,900);
           state.flightHeight = state.flightVelocity = 0;
@@ -35,15 +37,13 @@ test('new runs spawn beside the spacecraft while saved positions and death check
   expect((await read()).distance).toBeLessThan(12);
   expect((await read()).entrance).toBe(true);
   await page.evaluate(() => window.spawnTest.die());
-  await page.locator('#start-button').click();
-  expect((await read()).entrance).toBe(true);
+  expect(await page.evaluate(() => window.spawnTest.atRespawn())).toBe(true);
   expect(await page.evaluate(() => window.spawnTest.saveElsewhere())).toBe(true);
   await page.reload();
   await page.locator('#load-button').click();
   expect(await read()).toMatchObject({ x:900, z:900, height:0 });
   await page.evaluate(() => window.spawnTest.die());
-  await page.locator('#start-button').click();
-  expect(await read()).toMatchObject({ x:900, z:900, height:0 });
+  expect(await page.evaluate(() => window.spawnTest.atRespawn())).toBe(true);
   await page.keyboard.press('Escape');
   await page.locator('#quit-button').click();
   await page.locator('#start-button').click();

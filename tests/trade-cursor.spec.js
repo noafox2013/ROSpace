@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test';
 test('trading releases the mouse and shows a cursor in first person', async ({ page }) => {
   test.setTimeout(90000);
   await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 1;
     let locked = null;
     Object.defineProperty(document, 'pointerLockElement', { get: () => locked });
     HTMLCanvasElement.prototype.requestPointerLock = async function () { locked = this; document.dispatchEvent(new Event('pointerlockchange')); };

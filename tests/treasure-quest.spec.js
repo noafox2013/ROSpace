@@ -18,7 +18,7 @@ test('ride the space lift, scan, excavate, recover and save the landing strut, t
       window.treasureTest={
         read(){return {scanned:state.treasureScanned,excavated:state.treasureExcavated,opened:state.treasureOpened,strut:state.landingStrut,
           tank:state.fuelTank,crystals:state.crystals,blue:state.blueCrystals,repaired:state.spacecraftRepaired,damaged:spacecraft.isDamaged()};},
-        prepareRepair(){state.fuelTank=state.archiveRead=state.archiveActivated=1;state.crystals=50;state.blueCrystals=20;updateInventoryResources();},
+        prepareRepair(){state.fuelTank=state.archiveRead=state.archiveActivated=1;state.crystals=50;state.blueCrystals=20;state.copper=20;state.salt=100;updateInventoryResources();},
         craft(){ship.position.copy(spacecraft.exit);state.flightHeight=state.flightVelocity=state.depthVelocity=state.steerVelocity=0;},
         climb(){
           state.jetpackActive=state.sprinting=false;state.jetpackBurn=state.steer=state.steerVelocity=state.depthVelocity=state.flightHeight=state.flightVelocity=0;
@@ -39,7 +39,7 @@ test('ride the space lift, scan, excavate, recover and save the landing strut, t
             if(ticks>=900)throw new Error('Lift exit blocked: '+ship.position.toArray());
           }
           state.depthInput=state.depthVelocity=0;state.faceYaw=state.cameraOrbitYaw=Math.PI;
-          return {steps,minHealth,terminal:watchtower.nearTerminal(ship.position),grounded:watchtowerGrounded,flightBlend:astronautFlightBlend};
+          return {steps,minHealth,terminal:watchtower.nearTerminal(ship.position),grounded:watchtowerGrounded,flightBlend:astronautMotion.flightBlend};
         },
         chest(){
           ship.position.set(treasureLocation.x+2,0,treasureLocation.z);

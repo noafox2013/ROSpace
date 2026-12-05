@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { surfaceFinish } from './surface-detail.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { TRUCK_CANISTER_COUNT } from './truck-repair.js';
 
-// 180² + 240² = 300² from the starting position.
-export const abandonedLocation = { x: 180, z: 2.15 - 240, ground: -1.05 };
+// 192² + 256² = 320² from the starting position.
+export const abandonedLocation = { x: 192, z: 2.15 - 256, ground: -1.05 };
 export function createAbandonedBuilding(scene) {
   const group = new THREE.Group(); group.name = 'abandoned-building';
   group.position.set(abandonedLocation.x, abandonedLocation.ground, abandonedLocation.z);
@@ -20,12 +22,12 @@ export function createAbandonedBuilding(scene) {
   }
   const wear = new THREE.DataTexture(pixels, 128, 128);
   wear.wrapS = wear.wrapT = THREE.RepeatWrapping; wear.repeat.set(3, 3); wear.needsUpdate = true;
-  const concrete = new THREE.MeshStandardMaterial({ color: 0x909a96, metalness: 0.52, roughness: 0.78, map: wear, bumpMap: wear, bumpScale: 0.018 });
-  const rust = new THREE.MeshStandardMaterial({ color: 0x654432, metalness: 0.35, roughness: 0.94, map: wear });
+  const concrete = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x909a96, metalness: 0.52, roughness: 0.78, map: wear, bumpMap: wear, bumpScale: 0.018 }), 'mineral');
+  const rust = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x654432, metalness: 0.35, roughness: 0.94, map: wear }), 'coated');
   const dark = new THREE.MeshStandardMaterial({ color: 0x202b30, metalness: 0.7, roughness: 0.6, map: wear });
-  const trim = new THREE.MeshStandardMaterial({ color: 0xbaa574, metalness: 0.4, roughness: 0.85, map: wear });
+  const trim = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xbaa574, metalness: 0.4, roughness: 0.85, map: wear }), 'coated');
   const pale = new THREE.MeshStandardMaterial({ color: 0xb7beb8, metalness: 0.5, roughness: 0.67, map: wear });
-  const glass = new THREE.MeshStandardMaterial({ color: 0x17333d, metalness: 0.8, roughness: 0.26 });
+  const glass = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x17333d, metalness: 0.8, roughness: 0.26 }), 'glass');
   const cyan = new THREE.MeshStandardMaterial({ color: 0x72b6b3, emissive: 0x376767, emissiveIntensity: 0.5, metalness: 0.4, roughness: 0.5 });
   const walls = [];
   function box(x, y, z, w, h, d, material = concrete, collides = false) {
@@ -99,7 +101,7 @@ export function createAbandonedBuilding(scene) {
   // Roof equipment: radiator bank, damaged solar arrays and long-range antenna.
   box(-2.7, 7.65, -2, 3.8, 0.6, 6, dark);
   for (let i = 0; i < 12; i++) box(-2.7, 8.02, -4.7 + i * 0.48, 3.5, 0.3, 0.08, pale);
-  const solarMaterial = new THREE.MeshStandardMaterial({ color: 0x1d3449, metalness: 0.65, roughness: 0.35, map: wear });
+  const solarMaterial = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x1d3449, metalness: 0.65, roughness: 0.35, map: wear }), 'glass');
   for (let bay = 0; bay < 2; bay++) {
     const panel = new THREE.Group(); panel.position.set(3, 7.85, -3 + bay * 6); panel.rotation.z = bay ? -0.18 : 0.14;
     const frame = new THREE.Mesh(new RoundedBoxGeometry(4, 0.15, 4.8, 1, 0.04), dark); panel.add(frame);
@@ -125,6 +127,30 @@ export function createAbandonedBuilding(scene) {
       box(side * 4.1, 0.9, -4.61 + i * 1.4, 0.5, 0.18, 0.03, dark);
     }
   }
+  // A pallet of yellow service canisters stands just inside the airlock.
+  const yellow = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xe0af32, metalness: 0.16, roughness: 0.77, map: wear }), 'coated');
+  const stampedYellow = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xb98b28, metalness: 0.2, roughness: 0.83, map: wear }), 'coated');
+  box(4.47, 0.09, 2.65, 1.26, 0.18, 3.05, dark);
+  const truckCanisters = Array.from({ length: TRUCK_CANISTER_COUNT }, (_, index) => {
+    const canister = new THREE.Group();
+    canister.name = `truck-canister-${index + 1}`;
+    canister.position.set(4.47, 0.18, 3.66 - index * 1.01);
+    canister.rotation.y = (index - 1) * 0.16;
+    const part = (x, y, z, w, h, d, material) => {
+      const mesh = box(x, y, z, w, h, d, material);
+      canister.add(mesh);
+      return mesh;
+    };
+    part(0, 0.38, 0, 0.50, 0.76, 0.65, yellow);
+    part(0, 0.78, -0.20, 0.19, 0.13, 0.15, dark);
+    part(0, 0.87, 0.075, 0.125, 0.073, 0.32, yellow);
+    for (const z of [-0.045, 0.20]) part(0, 0.80, z, 0.12, 0.14, 0.075, yellow);
+    for (const angle of [-0.57, 0.57]) {
+      part(-0.252, 0.38, 0, 0.024, 0.43, 0.042, stampedYellow).rotation.x = angle;
+    }
+    group.add(canister);
+    return canister;
+  });
   // Rugged workstation: recessed display, sloped controls and an open power bay.
   box(0, 0.15, -6, 3.45, 0.3, 1.25, dark);
   box(0, 1.05, -6.15, 3.1, 1.9, 0.85, concrete, true);
@@ -253,6 +279,29 @@ export function createAbandonedBuilding(scene) {
     return inside(player) && Math.hypot(player.x - group.position.x, player.z - group.position.z + 5.6) < 2.8
       && player.y < abandonedLocation.ground + 3;
   }
+  function nearTruckCanister(player) {
+    if (!inside(player) || player.y > abandonedLocation.ground + 2.35) return 0;
+    let nearest = 0;
+    let distance = 1.45;
+    for (const [index, canister] of truckCanisters.entries()) {
+      const range = Math.hypot(player.x - group.position.x - canister.position.x,
+        player.z - group.position.z - canister.position.z);
+      if (canister.visible && range < distance) {
+        nearest = index + 1;
+        distance = range;
+      }
+    }
+    return nearest;
+  }
+  function setTruckCanisterCollected(index) {
+    truckCanisters.forEach((canister, offset) => {
+      canister.visible = offset + 1 !== index;
+      canister.traverse(object => {
+        if (canister.visible) object.layers.enable(0);
+        else object.layers.disable(0);
+      });
+    });
+  }
   function resolve(player, flightHeight, previousFlightHeight, unlocked) {
     setUnlocked(unlocked);
     const foot = player.y - 1 - abandonedLocation.ground;
@@ -274,5 +323,5 @@ export function createAbandonedBuilding(scene) {
     }
     return flightHeight;
   }
-  return { group, inside, nearDoor, nearTerminal, setUnlocked, update, resolve };
+  return { group, inside, nearDoor, nearTerminal, setUnlocked, update, resolve, nearTruckCanister, setTruckCanisterCollected };
 }

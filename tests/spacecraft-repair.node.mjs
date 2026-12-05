@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { activateArchive, recoverFuelTank, repairSpacecraft } from '../src/spacecraft-repair.js';
-const fresh = () => ({ archiveActivated: 1, archiveRead: 0, fuelTank: 0, landingStrut: 1, spacecraftRepaired: 0, crystals: 60, blueCrystals: 35 });
+const fresh = () => ({ archiveActivated: 1, archiveRead: 0, fuelTank: 0, landingStrut: 1, spacecraftRepaired: 0, crystals: 60, blueCrystals: 35, copper: 20, salt: 100 });
 
 test('the archive yields one tank and cannot be farmed before or after repairs', () => {
   const state = fresh();
@@ -22,6 +22,7 @@ test('repair consumes the tank and exactly 50 crystals including 20 reserved blu
   assert.equal(repairSpacecraft(state), 'success');
   assert.equal(state.fuelTank, 0); assert.equal(state.crystals, 10);
   assert.equal(state.landingStrut, 0);
+  assert.equal(state.copper, 0);
   assert.equal(state.blueCrystals, 10); assert.equal(state.spacecraftRepaired, 1);
   const repaired = { ...state };
   assert.equal(repairSpacecraft(state), 'repaired'); assert.deepEqual(state, repaired);
@@ -61,4 +62,44 @@ test('the archive costs 50 Cors once and blocks reading and tank recovery withou
   assert.equal(state.cors, 20); assert.equal(state.archiveActivated, 1);
   assert.equal(activateArchive(state), 'active'); assert.equal(state.cors, 20);
   assert(recoverFuelTank(state));
+});
+
+test('landing strut repair checks copper before consuming any materials', () => {
+  const state = { ...fresh(), fuelTank: 1, copper: 19 };
+  const before = { ...state };
+  assert.equal(repairSpacecraft(state), 'copper');
+  assert.deepEqual(state, before);
+  state.copper = 28;
+  assert.equal(repairSpacecraft(state), 'success');
+  assert.equal(state.copper, 8);
+});
+
+test('spacecraft repair requires and consumes exactly 100 salt', () => {
+  const state = { ...fresh(), fuelTank: 1, salt: 99 };
+  const before = { ...state };
+  assert.equal(repairSpacecraft(state), 'salt');
+  assert.deepEqual(state, before);
+  state.salt = 110;
+  assert.equal(repairSpacecraft(state), 'success');
+  assert.equal(state.salt, 10);
+});
+
+test('each player can claim a fuel tank and only spends their own repair supplies', () => {
+  const primary = fresh();
+  const partner = { ...fresh(), salt: 99 };
+  assert.equal(recoverFuelTank(primary, partner), true);
+  assert.equal(primary.archiveRead, 1);
+  assert.equal(primary.fuelTank, 0);
+  assert.equal(recoverFuelTank(primary), true);
+  assert.equal(recoverFuelTank(primary, partner), false);
+
+  const before = { ...partner };
+  assert.equal(repairSpacecraft(primary), 'success');
+  assert.deepEqual(partner, before);
+  assert.equal(repairSpacecraft(partner), 'salt');
+  assert.deepEqual(partner, before);
+  partner.salt = 100;
+  assert.equal(repairSpacecraft(partner), 'success');
+  assert.equal(recoverFuelTank(primary, partner), false);
+  assert.equal(recoverFuelTank(primary), false);
 });

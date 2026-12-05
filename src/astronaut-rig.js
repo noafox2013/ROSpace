@@ -12,18 +12,27 @@ export const astronautAnatomy = Object.freeze({
 export function sampleAstronautStep(phase, amount, sprint = 0) {
   const cycle = ((phase / (Math.PI * 2)) % 1 + 1) % 1;
   sprint = THREE.MathUtils.clamp(sprint, 0, 1);
-  const stance = THREE.MathUtils.lerp(0.6, 0.38, sprint);
+  // Slow movement keeps a planted walking step; normal movement becomes a jog
+  // with a short airborne interval, before blending into the longer sprint.
+  const jog = THREE.MathUtils.smoothstep(amount, 0.15, 0.7);
+  const stance = THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.6, 0.46, jog), 0.38, sprint);
   const swinging = cycle > stance;
   const swing = swinging ? (cycle - stance) / (1 - stance) : 0;
-  const reach = (0.25 + sprint * 0.15) * amount;
+  const reach = THREE.MathUtils.lerp(0.25 + jog * 0.08, 0.4, sprint) * amount;
   // Match the backward velocity of the planted foot at both ends of its
   // return arc. The small push-off and follow-through avoid a sharp reversal.
   const tangent = -(1 - stance) / stance;
+  const jogBlend = jog * (1 - sprint);
+  const swingEnvelope = Math.sin(swing * Math.PI) ** 2;
+  // Recover the heel behind the body first, then extend toward touchdown.
+  // The envelope keeps position and velocity continuous at both contacts.
   const returnArc = tangent * swing + (3 - 3 * tangent) * swing ** 2
-    + (2 * tangent - 2) * swing ** 3;
+    + (2 * tangent - 2) * swing ** 3
+    - jogBlend * 0.12 * swingEnvelope * Math.sin(swing * Math.PI * 2);
   const travel = swinging ? THREE.MathUtils.lerp(-reach, reach, returnArc)
     : THREE.MathUtils.lerp(reach, -reach, cycle / stance);
-  const lift = Math.sin(swing * Math.PI) ** 2 * (0.16 + sprint * 0.23) * amount;
+  const heelRecovery = 1 + jogBlend * 0.5 * Math.sin(swing * Math.PI * 2);
+  const lift = swingEnvelope * heelRecovery * THREE.MathUtils.lerp(0.16 + jog * 0.07, 0.39, sprint) * amount;
   const roll = (swinging ? THREE.MathUtils.lerp(-0.23, 0.13, THREE.MathUtils.smoothstep(swing, 0, 1))
       - Math.sin(swing * Math.PI) ** 2 * 0.14
     : 0.13 * (1 - THREE.MathUtils.smoothstep(cycle / stance, 0, 0.27))
@@ -70,19 +79,20 @@ export function alignLimb(mesh, start, end) {
 }
 
 export function poseAstronautArms(rig, { swing = 0, amount = 0, flight = 0,
-  flightForward = 0, flightSideways = 0 } = {}) {
-  rig.glove.rotation.set(-0.08 + swing * 0.35 + flight * 0.18 + flightForward * 0.1,
+  flightForward = 0, flightSideways = 0, wristRotation = null, wristTarget = null } = {}) {
+  if (wristRotation) rig.glove.quaternion.copy(wristRotation);
+  else rig.glove.rotation.set(-0.08 + swing * 0.35 + flight * 0.18 + flightForward * 0.1,
     rig.side * 0.05, rig.side * (0.06 + amount * 0.04) - swing * 0.12 - flightSideways * 0.12);
   const shoulder = rig.shoulder.position.clone();
   const wristOffset = new THREE.Vector3(0, 0.085, -0.015).applyQuaternion(rig.glove.quaternion);
-  const wrist = rig.glove.position.clone().add(wristOffset);
+  const wrist = wristTarget ? wristTarget.clone() : rig.glove.position.clone().add(wristOffset);
   // Keep the wrist within reach when the flight animation raises the hand.
   const reach = wrist.clone().sub(shoulder);
   const maximum = astronautAnatomy.upperArm + astronautAnatomy.forearm - 0.002;
   if (reach.length() > maximum) {
     wrist.copy(shoulder).add(reach.setLength(maximum));
-    rig.glove.position.copy(wrist).sub(wristOffset);
   }
+  rig.glove.position.copy(wrist).sub(wristOffset);
   const elbow = solveLimbJoint(shoulder, wrist, astronautAnatomy.upperArm,
     astronautAnatomy.forearm, new THREE.Vector3(rig.side * (0.28 + amount * 0.2
       + Math.abs(flightSideways) * 0.12), swing * 0.15, -1));

@@ -9,6 +9,30 @@
     <div id="app">
       <div id="sleep-overlay" role="status" aria-label="Du schläfst." hidden></div>
       <canvas id="game-canvas" aria-label="Rust Mesa 3D game"></canvas>
+      <div id="split-screen-overlay" hidden>
+        <section class="hud partner-hud" aria-label="Spieler 2">
+          <div class="brand"><span class="brand-mark"></span><span data-player-name-label="1">Spieler 2</span><span id="partner-cors" class="hud-cors">0 Cors</span></div>
+          <div class="metrics">
+          <div class="health-metric">
+            <span>Leben</span>
+            <strong><span id="partner-health">100</span> / 100</strong>
+            <progress id="partner-health-bar" max="100" value="100" aria-label="Lebenspunkte"></progress>
+          </div>
+          </div>
+        </section>
+        <button id="partner-trade-hint" type="button" hidden>L / X/□ · Handelsterminal öffnen</button>
+        <p id="partner-vehicle-hint" hidden></p>
+        <aside class="partner-controls">
+          <span>U oder Y/△ · Inventar öffnen</span>
+          <span>Pfeiltasten · Bewegen und drehen</span>
+          <span>Schrägstrich · Sprinten</span>
+          <span>I/K · Zielen</span>
+          <span>Rechte Umschalttaste · Jetpack</span>
+          <span>Enter · Laser · B · Lasermodus</span>
+          <span>H · Scanner · J · Ansicht</span>
+          <span id="partner-controller-controls" hidden>Controller 2 · Linker Stick zum Bewegen, rechter Stick zum Zielen, LT/L2 für Sprint, A/✕ fürs Jetpack, RT/R2 für den Laser, RB/R1 für den Lasermodus, LB/L1 für den Scanner, R3 für die Ansicht und Start für Pause</span>
+        </aside>
+      </div>
       <div id="screenshot-hint" role="status" hidden>Screenshotmodus · Linksklick: Bild speichern · O: Zurück</div>
       <div id="compass" aria-label="Kompass" hidden>
         <div id="compass-tape" aria-hidden="true"></div>
@@ -19,18 +43,28 @@
         <span id="watchtower-compass-marker" aria-label="Weltraum-Wachturm"></span>
         <span id="treasure-compass-marker" aria-label="Space-Schatztruhe" hidden></span>
       </div>
-      <div id="first-person-crosshair" aria-hidden="true" hidden></div>
-      <div id="rock-progress" hidden>
+      <div id="primary-name-tag" class="player-name-tag" data-player-name-label="0" hidden></div>
+      <div id="partner-name-tag" class="player-name-tag" data-player-name-label="1" hidden></div>
+      <button id="grave-hint" type="button" hidden>F / X/□ · Sachen aus dem Grab holen</button>
+      <div id="first-person-crosshair" class="crosshair" aria-hidden="true" hidden></div>
+      <div id="partner-crosshair" class="crosshair" aria-hidden="true" hidden></div>
+      <div id="partner-rock-progress" class="rock-progress" hidden>
+        <span>Stein zerstören</span>
+        <strong></strong>
+        <progress max="1.5" value="0" aria-label="Fortschritt der Steinzerstörung"></progress>
+      </div>
+      <div id="rock-progress" class="rock-progress" hidden>
         <span>Stein zerstören</span>
         <strong id="rock-time"></strong>
         <progress id="rock-damage" max="1.5" value="0" aria-label="Fortschritt der Steinzerstörung"></progress>
       </div>
 
-      <section class="hud" aria-live="polite">
+      <section class="hud primary-hud" aria-live="polite">
         <div class="brand">
           <span class="brand-mark"></span>
-          <span>Rust Mesa</span>
-          <span id="cors-hud">0 Cors</span>
+          <span class="solo-hud-name">Rust Mesa</span>
+          <span class="primary-hud-name" data-player-name-label="0">Spieler 1</span>
+          <span id="cors-hud" class="hud-cors">0 Cors</span>
         </div>
         <div class="metrics">
           <div class="health-metric">
@@ -53,8 +87,13 @@
 
       <section class="overlay" id="overlay">
         <h1 id="overlay-title">Rust Mesa</h1>
-        <p id="overlay-copy">Dein Raumschiff ist abgestürzt. Berge den Treibstofftank aus dem verlassenen Gebäude und finde mit dem Wachturm die Landestütze in einer vergrabenen Space-Schatztruhe. Für die Reparatur brauchst du außerdem 30 Kristalle plus 20 blaue Kristalle.</p>
+        <p id="overlay-copy">Dein Raumschiff ist abgestürzt. Berge den Treibstofftank aus dem verlassenen Gebäude und finde mit dem Wachturm die Landestütze in einer vergrabenen Space-Schatztruhe. Für die Reparatur brauchst du außerdem 20 Kupfer für die Landestütze, 100 Salz und 30 Kristalle plus 20 blaue Kristalle.</p>
         <button id="start-button" type="button">Start run</button>
+        <div class="player-names">
+          <label>Spieler 1 <input data-player-name maxlength="24" placeholder="Spieler 1" autocomplete="off" /></label>
+          <label>Spieler 2 <input data-player-name maxlength="24" placeholder="Spieler 2" autocomplete="off" /></label>
+        </div>
+        <button id="split-screen-start" type="button">Zu zweit starten</button>
         <label id="load-slot-label" for="load-slot" hidden>Spielstand auswählen</label>
         <select id="load-slot" hidden></select>
         <small id="load-delete-hint" hidden>Spielstand auswählen · C zum Löschen</small>
@@ -69,6 +108,15 @@
         <label for="language-select">Sprache</label>
         <select id="language-select"><option value="de">Deutsch</option><option value="en">English</option></select>
         <label for="sound-toggle"><input id="sound-toggle" type="checkbox" checked /> Spielsounds</label>
+        <label for="split-screen-toggle"><input id="split-screen-toggle" type="checkbox" /> Splitscreen für zwei Spieler</label>
+        <div id="single-controller-setting" hidden>
+          <label for="single-controller-player">Einzelner Controller</label>
+          <select id="single-controller-player">
+            <option value="0" data-menu-language>Spieler 1</option>
+            <option value="1" data-menu-language>Spieler 2</option>
+          </select>
+        </div>
+        <label for="ray-tracing-toggle"><input id="ray-tracing-toggle" type="checkbox" /> Raytracing-Effekte</label>
         <label for="save-slot">Aktueller Speicherplatz</label>
         <select id="save-slot" disabled></select>
         <label for="save-name">Name des Spielstands</label>
@@ -83,11 +131,36 @@
           </aside>
         </div>
       </dialog>
+      <dialog id="vehicle-call-menu" aria-labelledby="vehicle-call-title">
+        <h2 id="vehicle-call-title">Fahrzeug rufen</h2>
+        <p id="vehicle-call-player" hidden></p>
+        <div class="vehicle-call-actions">
+          <button type="button" data-call-vehicle="spacecraft">Raumschiff herbeirufen</button>
+          <button type="button" data-call-vehicle="truck">Space-Truck herbeirufen</button>
+          <button id="vehicle-call-close" type="button">Schließen</button>
+        </div>
+        <p id="vehicle-call-status" role="status"></p>
+      </dialog>
 
       <div id="stand-hint" hidden>F · Aufstehen</div>
       <button id="terminal-hint" type="button" hidden>F · Handelsterminal öffnen</button>
       <div id="abandoned-hint" role="status" hidden></div>
       <div id="archive-hint" hidden>F · Archivterminal aktivieren · 50 Cors</div>
+      <div id="garage-lock-hint" hidden>Garage verschlossen · Lies den letzten Eintrag im verlassenen Gebäude.</div>
+      <button id="space-truck-hint" type="button" hidden>F · Space-Truck prüfen</button>
+      <p id="truck-driving-hint" hidden>W · Gas, S · Rückwärts, A/D · Lenken, Leertaste · Bremsen, P · Ansicht</p>
+      <div id="truck-touch-controls" hidden>
+        <div>
+          <button data-truck-control="left" type="button" aria-label="Links lenken">◀</button>
+          <button data-truck-control="right" type="button" aria-label="Rechts lenken">▶</button>
+        </div>
+        <div>
+          <button data-truck-control="reverse" type="button">Rückwärts</button>
+          <button data-truck-control="brake" type="button">Bremse</button>
+          <button data-truck-control="forward" type="button">Gas</button>
+        </div>
+      </div>
+      <button id="truck-part-hint" type="button" hidden></button>
       <button id="watchtower-hint" type="button" hidden>F · Wachturm-Terminal aktivieren</button>
       <button id="watchtower-lift-hint" type="button" hidden>F · Space-Aufzug nach oben</button>
       <div id="treasure-marker" hidden><span class="treasure-waypoint-icon" aria-hidden="true">◇</span><span class="treasure-waypoint-arrow" aria-hidden="true">➤</span><strong>Space-Schatztruhe</strong><small id="treasure-distance"></small></div>
@@ -103,6 +176,18 @@
         <p id="watchtower-status" role="status"></p>
         <button id="watchtower-close" type="button">Schließen</button>
       </dialog>
+      <dialog id="truck-repair-menu" aria-labelledby="truck-repair-title">
+        <h2 id="truck-repair-title">Space-Truck reparieren</h2>
+        <ul class="truck-repair-list">
+          <li><div><strong>Gelber Kanister</strong><small>Einen von der Palette im verlassenen Gebäude holen</small></div><span id="truck-repair-canister">Fehlt</span></li>
+          <li><div><strong>Kupfer</strong><small>Aus einer Kupfermine abbauen</small></div><span id="truck-repair-copper">0 / 10</span></li>
+          <li><div><strong>Stoßstange</strong><small>An der rechten Wand in der Garage</small></div><span id="truck-repair-bumper">Fehlt</span></li>
+        </ul>
+        <div class="truck-repair-actions">
+          <button id="truck-repair-close" type="button" autofocus>Schließen</button>
+          <button id="truck-repair-confirm" type="button" disabled>Reparieren</button>
+        </div>
+      </dialog>
       <dialog id="archive-menu" aria-labelledby="archive-title">
         <p class="archive-eyebrow">KEPLER / 07 · NOTFALLARCHIV</p>
         <h2 id="archive-title">Letzter Eintrag</h2>
@@ -113,21 +198,23 @@
         <p class="archive-warning">ARCHIV BESCHÄDIGT · WEITERE DATEN NICHT LESBAR</p>
         <button id="archive-close" type="button">Schließen</button>
       </dialog>
-      <dialog id="trade-menu" aria-labelledby="trade-title">
+      <dialog id="trade-menu" class="trading-window" aria-labelledby="trade-title">
         <h2 id="trade-title">MESA · Handelsterminal</h2>
+        <p class="trade-player" data-trader-name hidden></p>
         <p>Bezahle Vorräte und Upgrades mit Cors. Verdiene Cors, indem du Rohstoffe verkaufst.</p>
         <strong id="trade-balance"></strong>
-        <button id="trade-sell-open" type="button">Verkaufsfenster öffnen</button>
-        <div id="trade-products"></div>
-        <p id="trade-status" role="status"></p>
+        <button id="trade-sell-open" class="trade-sell-open" type="button">Verkaufsfenster öffnen</button>
+        <div id="trade-products" class="trade-products"></div>
+        <p id="trade-status" class="trade-status" role="status"></p>
         <button id="trade-close" type="button">Schließen</button>
       </dialog>
-      <dialog id="sell-menu" aria-labelledby="sell-title">
+      <dialog id="sell-menu" class="trading-window" aria-labelledby="sell-title">
         <h2 id="sell-title">MESA · Rohstoffe verkaufen</h2>
+        <p class="trade-player" data-trader-name hidden></p>
         <p>Verkaufe deine Rohstoffe und erhalte Cors.</p>
         <strong id="sell-balance"></strong>
         <p>1 Stein = 1 Cor · 1 Kristall = 5 Cors</p>
-        <div id="trade-sales"></div>
+        <div id="trade-sales" class="trade-sales"></div>
         <p id="sell-status" role="status"></p>
         <button id="sell-close" type="button">Zurück zum Handel</button>
       </dialog>
@@ -141,22 +228,71 @@
         </div>
       </dialog>
 
-      <dialog id="inventory" aria-labelledby="inventory-title">
+      <dialog id="inventory" class="inventory-window" aria-labelledby="inventory-title">
         <div class="inventory-heading">
           <div><p class="inventory-eyebrow">Rust Mesa · Expedition</p><h2 id="inventory-title">Dein Inventar</h2></div>
           <button id="inventory-close" type="button" aria-label="Inventar schließen">✕</button>
         </div>
         <p class="inventory-intro">Alles, was du bei deiner Erkundung dabei hast.</p>
+        <p id="inventory-player-name" class="inventory-eyebrow" hidden></p>
+        <button id="astronaut-customize" type="button" aria-expanded="false" aria-controls="astronaut-customizer">
+          <span>Astronaut anpassen</span><span class="customizer-chevron" aria-hidden="true"></span>
+        </button>
+        <section id="astronaut-customizer" aria-labelledby="astronaut-customize" hidden>
+          <div class="astronaut-workbench">
+            <div class="astronaut-preview">
+              <canvas id="astronaut-preview" width="400" height="500" role="img" aria-label="Astronautenvorschau"></canvas>
+              <div class="astronaut-view-controls">
+                <button id="astronaut-turn-left" type="button" aria-label="Nach links drehen">↶</button>
+                <span>Ziehen zum Drehen</span>
+                <button id="astronaut-turn-right" type="button" aria-label="Nach rechts drehen">↷</button>
+              </div>
+            </div>
+            <div class="astronaut-color-fields">
+              <div class="astronaut-part-picker">
+                <h3 id="astronaut-parts-title">Körperteile</h3>
+                <div id="astronaut-parts" role="group" aria-labelledby="astronaut-parts-title"></div>
+              </div>
+              <div class="astronaut-palette-picker">
+                <h3 id="astronaut-palette-title">Farben</h3>
+                <p id="astronaut-color-selection"><strong id="astronaut-selected-part"></strong><span id="astronaut-selected-color"></span></p>
+                <div id="astronaut-palette" role="group" aria-labelledby="astronaut-palette-title"></div>
+                <button id="astronaut-reset" type="button">Standardfarben</button>
+              </div>
+            </div>
+          </div>
+        </section>
         <p id="inventory-cors" class="inventory-eyebrow">0 Cors</p>
+        <form id="resource-transfer" hidden>
+          <h3>Rohstoffe weitergeben</h3>
+          <p id="resource-transfer-recipient"></p>
+          <div class="resource-transfer-fields">
+            <label>Rohstoff
+              <select id="resource-transfer-kind">
+                <option value="stone">Stein</option>
+                <option value="copper">Kupfer</option>
+                <option value="salt">Salz</option>
+                <option value="crystal">Violetter Kristall</option>
+                <option value="blue-crystal">Blauer Kristall</option>
+              </select>
+            </label>
+            <label>Menge
+              <input id="resource-transfer-amount" type="number" min="1" step="1" value="1" required aria-describedby="resource-transfer-available">
+            </label>
+            <button id="resource-transfer-send" type="submit">Geben</button>
+          </div>
+          <small id="resource-transfer-available"></small>
+          <p id="resource-transfer-status" role="status"></p>
+        </form>
         <p id="spacecraft-objective" class="spacecraft-objective" role="status"></p>
         <section aria-labelledby="equipment-title">
           <h3 class="inventory-label" id="equipment-title">Ausrüstung <span>3 Gegenstände</span></h3>
           <div class="equipment-grid">
-            <article class="equipment-card">
+            <article id="laser-equipment" class="equipment-card">
               <div class="equipment-icon" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><path d="M12 24h34v15H30l-5 14H14l5-14h-7z" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/><path d="M46 28h8v7h-8M20 23v-5h18v5M54 31h7" stroke="currentColor" stroke-width="3"/><path d="M18 29h16" stroke="currentColor" stroke-width="2"/></svg></div>
               <div><span class="equipment-badge">Ausgerüstet</span><h4>Laser</h4><p>Baue Steine und Kristalle ab.</p><small>Linke Maustaste · G wechselt den Modus</small></div>
             </article>
-            <article class="equipment-card">
+            <article id="jetpack-equipment" class="equipment-card">
               <div class="equipment-icon" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><rect x="15" y="12" width="34" height="31" rx="6" stroke="currentColor" stroke-width="3"/><path d="M24 19v16m16-16v16M18 43l-2 7h12l-2-7m12 0-2 7h12l-2-7M21 54v6m22-6v6M29 6h6v6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></div>
               <div><span class="equipment-badge">Ausgerüstet</span><h4>Jetpack</h4><p>Erreiche neue Höhen.</p><small>Leertaste halten zum Fliegen</small></div>
             </article>
@@ -166,11 +302,17 @@
             </article>
             <article id="fuel-tank" class="equipment-card" hidden>
               <div class="equipment-icon" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><rect x="15" y="14" width="34" height="42" rx="6" stroke="currentColor" stroke-width="3"/><path d="M24 14V7h16v7M21 25l22 20M43 25L21 45" stroke="currentColor" stroke-width="3"/></svg></div>
-              <div><span class="equipment-badge">Geborgen</span><h4>Treibstofftank</h4><p>Aus dem verlassenen Gebäude.</p><small>Reparatur: Treibstofftank + Landestütze + 30 Kristalle + 20 blaue Kristalle · F am Raumschiff</small></div>
+              <div><span class="equipment-badge">Geborgen</span><h4>Treibstofftank</h4><p>Aus dem verlassenen Gebäude.</p><small>Reparatur: Treibstofftank + Landestütze + 20 Kupfer + 100 Salz + 30 Kristalle + 20 blaue Kristalle · F am Raumschiff</small></div>
             </article>
             <article id="landing-strut" class="equipment-card" hidden>
               <div class="equipment-icon" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><path d="M24 7h16v10H24zM29 17v21l-12 9v9h30v-9l-12-9V17M12 56h40M21 42l22-14" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg></div>
               <div><span class="equipment-badge">Geborgen</span><h4>Landestütze</h4><p>Aus der vergrabenen Space-Schatztruhe.</p><small>Wird für die Reparatur des Raumschiffs benötigt.</small></div>
+            </article>
+            <article id="truck-canister-item" class="equipment-card" hidden>
+              <div><span class="equipment-badge">Geborgen</span><h4>Gelber Kanister</h4><p>Für die Reparatur des Space-Trucks.</p></div>
+            </article>
+            <article id="truck-bumper-item" class="equipment-card" hidden>
+              <div><span class="equipment-badge">Geborgen</span><h4>Stoßstange</h4><p>Für die Reparatur des Space-Trucks.</p></div>
             </article>
             <article id="sleeping-bag" class="equipment-card" tabindex="0" aria-label="Schlafsack" aria-describedby="sleeping-bag-hint">
               <div class="equipment-icon" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none"><rect x="17" y="5" width="30" height="54" rx="13" stroke="currentColor" stroke-width="3"/><path d="M18 24h28M18 36h28M19 48h26M36 25v28" stroke="currentColor" stroke-width="2"/><ellipse cx="32" cy="15" rx="8" ry="5" stroke="currentColor" stroke-width="2"/></svg></div>
@@ -184,12 +326,15 @@
             <article class="inventory-slot empty" id="inventory-stone" aria-live="polite"></article>
             <article class="inventory-slot empty" id="inventory-crystal" aria-live="polite"></article>
             <article class="inventory-slot empty" id="inventory-blue-crystal" aria-live="polite"></article>
+            <article class="inventory-slot empty" id="inventory-copper" aria-live="polite"></article>
+            <article class="inventory-slot empty" id="inventory-salt" aria-live="polite"></article>
           </div>
         </section>
         <p id="sleep-status" role="status"></p>
-        <p class="inventory-hint"><span>Spiel pausiert</span><span><kbd>E</kbd> oder <kbd>Esc</kbd> zum Schließen</span></p>
+        <p class="inventory-hint"><span>Steuerung pausiert</span><span><kbd id="inventory-toggle-key">E</kbd> oder <kbd>Esc</kbd> zum Schließen</span></p>
       </dialog>
 
+      <p id="controller-status" hidden>Controller verbunden · Links: Vorwärts/rückwärts · LT/L2: Sprint ein/aus · Rechts: Kamera · A/✕: Jetpack · RT/R2: Schießen · X/□: Interagieren · Y/△: Inventar · L3: Jetpack · LB/L1: Scan · RB/R1: Waffenmodus · R3: Ansicht · Start: Pause · Menüs: Linker Stick: Mauszeiger, rechter Stick: Scrollen, Steuerkreuz ↑↓ Auswählen, ←→ Wert ändern, RT/R2 Bestätigen, B/○ Zurück</p>
       <div class="controls" aria-hidden="true">
         <button class="control" id="left-control" type="button">‹</button>
         <button class="control" id="right-control" type="button">›</button>

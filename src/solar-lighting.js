@@ -1,6 +1,36 @@
 import * as THREE from 'three';
+import { PLANET_RADIUS } from './planet-horizon.js';
 
 export const SUN_ANGULAR_DIAMETER = 1.8;
+
+export function configureSunOcclusion(sun,planetHeight) {
+  // Behind all opaque geometry and before translucent terrain, glass and dust.
+  sun.renderOrder=-5;
+  sun.material.onBeforeCompile=shader=>{
+    shader.uniforms.solarPlanetHeight=planetHeight;
+    shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
+      varying vec3 solarWorldRay;`);
+    shader.vertexShader=shader.vertexShader.replace('gl_Position = projectionMatrix * mvPosition;',`
+      solarWorldRay = inverseTransformDirection(mvPosition.xyz,viewMatrix);
+      gl_Position = projectionMatrix * mvPosition;
+      // Its apparent size is preserved, but its depth is the sky's far plane.
+      gl_Position.z = gl_Position.w;
+    `);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
+      varying vec3 solarWorldRay;
+      uniform float solarPlanetHeight;`);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      float height=max(0.1,solarPlanetHeight);
+      float radius=${PLANET_RADIUS.toFixed(1)};
+      float horizon=-sqrt(height*(2.0*radius+height))/(radius+height);
+      float elevation=normalize(solarWorldRay).y;
+      float edge=max(0.00001,fwidth(elevation)*0.5);
+      diffuseColor.a*=smoothstep(horizon-edge,horizon+edge,elevation);
+    `);
+  };
+  sun.material.customProgramCacheKey=()=> 'solar-background-depth-v1';
+}
 
 export function solarLighting(elevation,storm=0) {
   const height=THREE.MathUtils.clamp(elevation,-1,1);
@@ -19,20 +49,58 @@ export function solarLighting(elevation,storm=0) {
   };
 }
 
-// Broad sky/ground reflections fill rough metal without baking a second sun.
+// Prefilter the same sky and ground colors used for the visible atmosphere.
 export function createDesertEnvironment(renderer) {
-  const width=64,height=32,data=new Float32Array(width*height*4);
-  const sky=new THREE.Color(0x9dbedf),horizon=new THREE.Color(0xd8d2c2),ground=new THREE.Color(0x92745c);
-  const color=new THREE.Color();
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++) {
-    const elevation=-Math.cos((y+0.5)/height*Math.PI);
-    color.copy(horizon).lerp(elevation>0?sky:ground,Math.sqrt(Math.abs(elevation)));
-    const offset=(y*width+x)*4;
-    data[offset]=color.r;data[offset+1]=color.g;data[offset+2]=color.b;data[offset+3]=1;
+  const width = 128, height = 64;
+  const data = new Float32Array(width * height * 4);
+  const directions = Array.from({ length: width * height }, (_, index) => {
+    const latitude = ((Math.floor(index / width) + 0.5) / height - 0.5) * Math.PI;
+    const longitude = ((index % width + 0.5) / width - 0.5) * Math.PI * 2;
+    const horizontal = Math.cos(latitude);
+    return new THREE.Vector3(Math.cos(longitude) * horizontal, Math.sin(latitude), Math.sin(longitude) * horizontal);
+  });
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.FloatType);
+  texture.mapping = THREE.EquirectangularReflectionMapping;
+  const generator = new THREE.PMREMGenerator(renderer);
+  const color = new THREE.Color();
+  const twilight = new THREE.Color(0xffa369);
+  const sunlight = new THREE.Color();
+  const noonSunlight = new THREE.Color(0xfff4e5);
+  const stormColor = new THREE.Color(0x8c7163);
+  const previousSun = new THREE.Vector3();
+  let previousNight = -1, previousStorm = -1, previousDawn = -1;
+  let environment;
+
+  function update(top, horizon, ground, sun, dawn, night, storm) {
+    const fullNight = night === 1 && previousNight === 1;
+    if ((fullNight || sun.dot(previousSun) > 0.9994) && Math.abs(night - previousNight) < 0.04
+        && Math.abs(storm - previousStorm) < 0.05 && Math.abs(dawn - previousDawn) < 0.04) return;
+    previousSun.copy(sun);
+    previousNight = night;
+    previousStorm = storm;
+    previousDawn = dawn;
+    sunlight.set(0xffb177).lerp(noonSunlight, THREE.MathUtils.smoothstep(sun.y, 0, 0.55));
+    const visibility = THREE.MathUtils.smoothstep(sun.y, -0.025, 0.09) * (1 - storm) ** 2;
+    for (let i = 0; i < directions.length; i++) {
+      const direction = directions[i];
+      const elevation = direction.y;
+      const alignment = Math.max(0, sun.dot(direction));
+      const horizonGlow = Math.exp(-((elevation - 0.04) ** 2) * 75) * alignment ** 4;
+      const warmHaze = dawn * horizonGlow * (1 - storm) * 0.48;
+      const solarReflection = (alignment ** 256 * 2.4 + alignment ** 28 * 0.12) * visibility;
+      color.copy(horizon).lerp(top, THREE.MathUtils.smoothstep(elevation, 0.03, 0.88));
+      color.lerp(ground, 1 - THREE.MathUtils.smoothstep(elevation, -0.11, 0.015));
+      color.lerp(twilight, warmHaze).lerp(stormColor, storm * (1 - night * 0.8) * 0.4);
+      data[i * 4] = color.r + sunlight.r * solarReflection;
+      data[i * 4 + 1] = color.g + sunlight.g * solarReflection;
+      data[i * 4 + 2] = color.b + sunlight.b * solarReflection;
+      data[i * 4 + 3] = 1;
+    }
+    texture.needsUpdate = true;
+    environment = generator.fromEquirectangular(texture, environment);
   }
-  const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat,THREE.FloatType);
-  texture.mapping=THREE.EquirectangularReflectionMapping;texture.needsUpdate=true;
-  const generator=new THREE.PMREMGenerator(renderer);
-  const environment=generator.fromEquirectangular(texture);
-  texture.dispose();generator.dispose();return environment;
+
+  update(new THREE.Color(0x729fc7), new THREE.Color(0xc7c7bc), new THREE.Color(0xba8165),
+    new THREE.Vector3(0, 1, 0), 0, 0, 0);
+  return { texture: environment.texture, update };
 }

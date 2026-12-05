@@ -1,21 +1,41 @@
 import './styles.css';
+import { controllerLookPixelsPerSecond, createPlayerGamepadReader, createTapHoldButton } from './gamepad.js';
+import { createGamepadCursor } from './gamepad-cursor.js';
+import { scrollMenuWithWheel } from './menu-scrolling.js';
+import { createSplitScreenPartner, partnerKeys } from './split-screen.js';
 import { duneHeight } from './dunes.js';
+import { desertLandformHeight } from './desert-landforms.js';
+import { createCopperMines, COPPER_ORE_YIELD } from './copper-mines.js';
+import { createTerrainTileWindow, fadeSceneryMaterial, wrapSceneryCoordinate } from './scenery-streaming.js';
 import { createBuildingVisibility } from './building-visibility.js';
 import { createSandstorm } from './sandstorm.js';
 import { createTornadoFlight } from './sand-tornado.js';
 import { damageHealth, updateHealthRecovery, applyFallDamage, HEALTH_RECOVERY_DELAY } from './player-health.js';
-import { activateArchive, recoverFuelTank, repairSpacecraft } from './spacecraft-repair.js';
+import { activateArchive, recoverFuelTank, repairSpacecraft, spacecraftRepairBlocker, LANDING_STRUT_COPPER_COST, SPACECRAFT_SALT_COST } from './spacecraft-repair.js';
+import { canRepairTruck, repairTruck, TRUCK_CANISTER_COUNT, TRUCK_COPPER_COST } from './truck-repair.js';
 
 const tornadoFlight = createTornadoFlight();
+const partnerTornadoFlight = createTornadoFlight();
 import { abandonedLocation, createAbandonedBuilding } from './abandoned-building.js';
+import { createServiceGarage, garageFloorClearance, garageGroundEdge, garageLocation } from './service-garage.js';
+import { createTruckClimb } from './truck-boarding.js';
+import { createTruckDrive, truckOverlapsBox } from './truck-driving.js';
+import { createTruckMiningLaser } from './truck-mining-laser.js';
+import { createTruckView, moveTruckLook, positionTruckCamera } from './truck-camera.js';
 import { createScanner } from './scanner.js';
-import { createSpacecraft } from './spacecraft.js';
+import { createSpacecraft, spacecraftLocation, spacecraftSpawnZ } from './spacecraft.js';
+import { createPartnerVehicles, partnerGarageLocation, partnerSpacecraftLocation } from './partner-vehicles.js';
 import { createWatchtower, watchtowerLocation } from './watchtower.js';
-import { createSpaceTreasure, treasureLocation } from './space-treasure.js';
+import { canRecoverLandingStrut, createSpaceTreasure, treasureLocation } from './space-treasure.js';
 import { positionWaypoint } from './waypoint.js';
-import { solarLighting, createDesertEnvironment, SUN_ANGULAR_DIAMETER } from './solar-lighting.js';
+import { createPlayerGraves } from './player-graves.js';
+import { createToolCooldown } from './tool-cooldown.js';
+import { solarLighting, createDesertEnvironment, configureSunOcclusion, SUN_ANGULAR_DIAMETER } from './solar-lighting.js';
+import { installFlashlightShadows } from './flashlight-shadows.js';
+import { createSceneRayTracing } from './scene-ray-tracing.js';
 import { createGameAudio } from './audio.js';
 const audio = createGameAudio();
+let partnerAudio;
 for (const event of ['pointerdown', 'keydown']) document.addEventListener(event, () => audio.unlock(), { capture: true });
 document.addEventListener('click', event => { if (event.target.closest('button')) audio.play('ui'); });
 const soundToggle = document.querySelector('#sound-toggle');
@@ -23,21 +43,31 @@ soundToggle.checked = localStorage.getItem('rust-mesa-muted') !== 'true';
 audio.setMuted(!soundToggle.checked);
 soundToggle.addEventListener('change', () => {
   audio.setMuted(!soundToggle.checked);
+  partnerAudio?.setMuted(!soundToggle.checked);
   localStorage.setItem('rust-mesa-muted', String(!soundToggle.checked));
 });
 import { baseLocation, baseLayout, createPlanetaryBase, catalog, purchase, resourceMarket, resourceAmount, sellResource, positionBaseCamera } from './base.js';
+import { transferResource } from './inventory-resources.js';
 import { readSaves, writeSave, deleteSave } from './saves.js';
 import { setupLanguage } from './language.js';
 setupLanguage();
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createSandworm } from './sandworm.js';
+import { createAlienWildlife, wildlifeRenderDistance } from './alien-wildlife.js';
+import { createIceLobsters } from './ice-lobsters.js';
 import { createCurseMessage, isCurseMessage } from './curse-message.js';
 import { createNaturalStoneGeometry, createNaturalStoneMaterial, stoneSupportHeight } from './natural-stone.js';
 import { createTerrainSurfaceMaterial } from './terrain-surface.js';
+import { ICE_BIOME_COVERAGE, sampleIceCoverage } from './terrain-biomes.js';
+import { createIceCrystals, SALT_YIELD } from './ice-crystals.js';
+import { createCloudNoiseTexture, daylightCloudShader } from './daylight-clouds.js';
+import { detailSceneSurfaces, surfaceFinish } from './surface-detail.js';
 import { installPlanetHorizon, cameraDrawDistance, TERRAIN_TILE_SIZE, CLEAR_FOG_NEAR, CLEAR_FOG_FAR } from './planet-horizon.js';
 import { astronautAnatomy, sampleAstronautStep, sampleAstronautFlight, smoothMinimum, solveLimbJoint, alignLimb, poseAstronautArms, poseAstronautHand } from './astronaut-rig.js';
-import { createEquipmentMaterials, createAstronautBoot, createChestConsole, createLifeSupportPack } from './astronaut-equipment.js';
+import { createEquipmentMaterials, createAstronautBoot, createChestConsole, createLifeSupportPack, createAstronautHelmet } from './astronaut-equipment.js';
+import { createAstronautCustomizer } from './astronaut-customization.js';
+import { createJetpackExhaust } from './jetpack-exhaust.js';
 import { createSuitFabric, createClothCapsule, createPaddedPanel, addFabricSeam } from './suit-fabric.js';
 
 const canvas = document.querySelector('#game-canvas');
@@ -54,6 +84,7 @@ function setScreenshotMode(active) {
     activeKeys.clear();
     updateMovementInputs();
     audio.silence();
+    partnerAudio?.silence();
   } else {
     if (pausedAt !== null) dayStartedAt += performance.now() - pausedAt;
     pausedAt = null;
@@ -68,7 +99,7 @@ function saveGameScreenshot() {
   if (screenshotPending) return;
   screenshotPending = true;
   try {
-    renderer.render(scene, camera);
+    renderGameScene();
     canvas.toBlob(blob => {
       screenshotPending = false;
       if (!blob) { screenshotHint.textContent = 'Screenshot konnte nicht gespeichert werden.'; return; }
@@ -86,19 +117,29 @@ function saveGameScreenshot() {
   }
 }
 const firstPersonCrosshair = document.querySelector('#first-person-crosshair');
-const rockProgress = document.querySelector('#rock-progress');
-const rockTime = document.querySelector('#rock-time');
-const rockDamage = document.querySelector('#rock-damage');
+const partnerCrosshair = document.querySelector('#partner-crosshair');
+function createRockProgress(selector) {
+  const element = document.querySelector(selector);
+  return { element, time: element.querySelector('strong'), bar: element.querySelector('progress'), rock: null, hitTime: 0 };
+}
+const primaryRockProgress = createRockProgress('#rock-progress');
+const partnerRockProgress = createRockProgress('#partner-rock-progress');
 const rockDestructionTime = 1.5;
 const laserRange = 320;
 const laserShotSpeed = 34;
 const laserShotDamage = 0.06;
-const laserShotInterval = 0.12;
+const toolCooldownDuration = 0.5;
+const playerTools = Array.from({ length: 2 }, () => ({
+  jetpack: createToolCooldown(toolCooldownDuration),
+  laser: createToolCooldown(toolCooldownDuration),
+}));
+const [primaryTools, partnerTools] = playerTools;
+const playerLaserDamage = 7;
+const playerBeamInterval = 0.5;
 const spacecraftShotSpeed = 100;
 const spacecraftShotInterval = 0.2;
 const spacecraftShotDamage = 0.3;
-let damagedRock = null;
-let lastRockHitTime = 0;
+
 const rockProgressBounds = new THREE.Box3();
 const rockProgressPosition = new THREE.Vector3();
 const scoreEl = document.querySelector('#score');
@@ -109,12 +150,84 @@ const overlay = document.querySelector('#overlay');
 const overlayTitle = document.querySelector('#overlay-title');
 const overlayCopy = document.querySelector('#overlay-copy');
 const startButton = document.querySelector('#start-button');
+const splitScreenToggle = document.querySelector('#split-screen-toggle');
+const singleControllerPlayer = document.querySelector('#single-controller-player');
+const singleControllerSetting = document.querySelector('#single-controller-setting');
+singleControllerPlayer.value = localStorage.getItem('rust-mesa-single-controller') === '1' ? '1' : '0';
+singleControllerPlayer.addEventListener('change', () => localStorage.setItem('rust-mesa-single-controller', singleControllerPlayer.value));
+const splitScreenOverlay = document.querySelector('#split-screen-overlay');
+const partnerControllerControls = document.querySelector('#partner-controller-controls');
+const partnerHealth = document.querySelector('#partner-health');
+const partnerHealthBar = document.querySelector('#partner-health-bar');
+const partnerCors = document.querySelector('#partner-cors');
+const partnerTradeHint = document.querySelector('#partner-trade-hint');
+const partnerVehicleHint = document.querySelector('#partner-vehicle-hint');
+const graveHint = document.querySelector('#grave-hint');
+const nameInputs = [...document.querySelectorAll('[data-player-name]')];
+const playerNameLabels = [...document.querySelectorAll('[data-player-name-label]')];
+let playerNames = ['Spieler 1', 'Spieler 2'];
+const personalItemKeys = ['stones', 'copper', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'wormHorns',
+  'fuelTank', 'landingStrut', 'spacecraftRepaired'];
+const emptyPersonalItems = () => Object.fromEntries(personalItemKeys.map(key => [key, 0]));
+const graveItemKeys = ['cors', ...personalItemKeys.filter(key => key !== 'spacecraftRepaired')];
+const sharedInventoryKeys = ['passKey', 'truckCanister', 'truckBumper'];
+const playerDeaths = [null, null];
+const partnerVitals = { ...emptyPersonalItems(), running: true, health: 100, cors: 0, healthRecoveryDelay: 0,
+  fallDistance: 0, hurtCooldown: 0, hurtFlash: 0, playerBeamCooldown: 0 };
+let partnerOnLift = false;
+let partnerSeatedBench = null;
+let partnerWeaponMode = 'beam';
+let partnerSpacecraftShotCooldown = 0;
+let partnerVehicles;
+let partnerTruckLaser;
+let truckLaserFiring = false;
+let splitScreenEnabled = false;
 const leftControl = document.querySelector('#left-control');
 const rightControl = document.querySelector('#right-control');
 const inventory = document.querySelector('#inventory');
+const inventoryWindows = [inventory, clonePartnerDialog(inventory)].map((dialog, index) => {
+  const prefix = index ? 'partner-' : '';
+  const elements = Object.fromEntries([...dialog.querySelectorAll('[id]')].map(element =>
+    [element.id.slice(prefix.length), element]));
+  if (index) elements['inventory-toggle-key'].textContent = 'U';
+  return { dialog, elements, partner: Boolean(index) };
+});
 const pauseMenu = document.querySelector('#pause-menu');
+const vehicleCallMenu = document.querySelector('#vehicle-call-menu');
+const vehicleCallStatus = document.querySelector('#vehicle-call-status');
+const vehicleCallPlayer = document.querySelector('#vehicle-call-player');
+const vehicleCallButtons = [...vehicleCallMenu.querySelectorAll('[data-call-vehicle]')];
+let vehicleCallPartner = false;
 const tradeMenu = document.querySelector('#trade-menu');
+const truckRepairMenu = document.querySelector('#truck-repair-menu');
+const truckRepairConfirm = document.querySelector('#truck-repair-confirm');
+const truckPartHint = document.querySelector('#truck-part-hint');
 const sellMenu = document.querySelector('#sell-menu');
+function clonePartnerDialog(dialog) {
+  const copy = dialog.cloneNode(true);
+  const ids = new Map();
+  for (const element of [copy, ...copy.querySelectorAll('[id]')]) {
+    ids.set(element.id, `partner-${element.id}`);
+    element.id = ids.get(element.id);
+  }
+  const references = ['aria-labelledby', 'aria-describedby', 'aria-controls', 'for'];
+  const selector = references.map(attribute => `[${attribute}]`).join(',');
+  for (const element of [copy, ...copy.querySelectorAll(selector)]) {
+    for (const attribute of references) {
+      const value = element.getAttribute(attribute);
+      if (value) element.setAttribute(attribute, value.split(/\s+/).map(id => ids.get(id) ?? id).join(' '));
+    }
+  }
+  dialog.after(copy);
+  return copy;
+}
+const tradingWindows = [
+  { buy: tradeMenu, sell: sellMenu, prefix: '' },
+  { buy: clonePartnerDialog(tradeMenu), sell: clonePartnerDialog(sellMenu), prefix: 'partner-' },
+];
+for (const dialog of document.querySelectorAll('dialog')) {
+  dialog.addEventListener('wheel', scrollMenuWithWheel, { passive: false });
+}
 const terminalHint = document.querySelector('#terminal-hint');
 const loadButton = document.querySelector('#load-button');
 const saveMessage = document.querySelector('#save-message');
@@ -124,9 +237,6 @@ const loadSlot = document.querySelector('#load-slot');
 const deleteDialog = document.querySelector('#delete-save-dialog');
 let pendingDeleteSlot = null;
 let activeSaveSlot = 0;
-let currentRunHasSave = false;
-let restartAfterDeath = false;
-let deathRespawn = null;
 let seatedBench = null;
 let isSleeping = false;
 let sleepTimer = null;
@@ -135,15 +245,20 @@ const sleepOverlay = document.querySelector('#sleep-overlay');
 const curseMessage = createCurseMessage(document.querySelector('#curse-message'));
 const curseWarningText = document.querySelector('#curse-message').textContent;
 const stormWarningText = 'HEFTIGER SANDSTURM NÄHERT SICH, BITTE SOFORT SCHUTZ FINDEN!!!';
+const blizzardWarningText = 'HEFTIGER BLIZZARD NÄHERT SICH, BITTE SOFORT SCHUTZ FINDEN!!!';
 const freedomMessageText = 'DU HAST DEN FLUCH ÜDERWUNDEN UND HAST DEN SANDWURM VERJAGT, DU BIST FREI';
 let pausedAt = null;
 
-function openPauseMenu() {
-  if (!state.running || pauseMenu.open || isSleeping) return;
+function openPauseMenu(partner = false) {
+  if (!state.running || pauseMenu.open || truckRepairMenu.open || isSleeping) return;
   if (screenshotMode) setScreenshotMode(false);
   pausedAt = performance.now();
   state.laserActive = false;
   state.jetpackActive = false;
+  for (const tools of playerTools) {
+    tools.jetpack.release();
+    tools.laser.release();
+  }
   state.mouseSteer = 0;
   state.mouseDepth = 0;
   state.mouseMoveUntil = 0;
@@ -161,6 +276,7 @@ function openPauseMenu() {
     messageList.append(entry);
   }
   audio.silence(); audio.play('ui');
+  pauseMenu.dataset.partner = String(partner);
   pauseMenu.showModal();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
@@ -199,8 +315,11 @@ function saveGame() {
     const name = saveNameInput.value.trim().slice(0, 60) || 'Mein Spielstand';
     saveNameInput.value = name;
     const savedState = {};
-    for (const key of ['health', 'healthRecoveryDelay', 'fallDistance', 'score', 'cors', 'stones', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'passKey', 'abandonedUnlocked', 'archiveActivated', 'archiveRead', 'fuelTank', 'landingStrut', 'treasureScanned', 'treasureExcavated', 'treasureOpened', 'spacecraftRepaired', 'wormHorns', 'elapsed', 'flightHeight', 'flightVelocity',
+    for (const key of ['health', 'healthRecoveryDelay', 'fallDistance', 'score', 'cors', 'stones', 'copper', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'passKey', 'abandonedUnlocked', 'archiveActivated', 'archiveRead', 'fuelTank', 'landingStrut', 'treasureScanned', 'treasureExcavated', 'treasureOpened', 'spacecraftRepaired', 'truckCanister', 'truckBumper', 'truckRepaired', 'wormHorns', 'elapsed', 'flightHeight', 'flightVelocity',
       'faceYaw', 'cameraOrbitYaw', 'cameraPitch', 'firstPerson', 'weaponMode']) savedState[key] = state[key];
+    if (truckRide) Object.assign(savedState, truckRide.previousView);
+    if (playerDeaths[0]) Object.assign(savedState, { health: 100, healthRecoveryDelay: 0,
+      fallDistance: 0, flightHeight: 0, flightVelocity: 0, faceYaw: Math.PI, cameraOrbitYaw: Math.PI });
     const selectedSlot = activeSaveSlot;
     writeSave(localStorage, selectedSlot, {
       version: 1,
@@ -212,15 +331,30 @@ function saveGame() {
       sandstorm: sandstorm.snapshot(),
       tornadoFlight: tornadoFlight.snapshot(),
       towerLift: watchtower.lift.snapshot(),
+      partnerOnLift: partnerOnLift && watchtower.lift.isRiding(),
+      partnerTornadoFlight: partnerTornadoFlight.snapshot(),
       curseLifted: state.curseLifted,
       sandwormWeakPoint: sandworm.getWeakPointProgress(),
-      position: (seatedBench ? seatedBench.stand : ship.position).toArray(),
+      position: (playerDeaths[0] ? respawnPosition(0) : truckRide ? safeTruckExit() : aboardSpacecraft ? spacecraft.exit : seatedBench ? seatedBench.stand : ship.position).toArray(),
+      graves: playerGraves.snapshot(),
       dayElapsed: ((pausedAt ?? performance.now()) - dayStartedAt) / 1000,
-      rocks: rocks.map((rock) => ({ position: rock.position.toArray(), damage: rock.userData.laserDamage || 0,
-        ...(rock.userData.isBlueCrystal ? { visible: rock.visible } : {}) })),
+      depletedCopperMines: copperMines.snapshot(),
+      depletedIceCrystals: iceCrystals.snapshot(),
+      truckPosition: truckDrive.snapshot(),
+      spacecraftPosition: state.spacecraftRepaired ? spacecraft.parkedPosition() : undefined,
+      partner: splitScreenEnabled ? snapshotPartnerPosition() : undefined,
+      partnerFirstPerson: splitScreenPartner.firstPerson,
+      partnerWeaponMode,
+      partnerVehicles: partnerVehicles?.snapshot(),
+      playerNames,
+      astronautColors: astronautCustomizer.snapshot(),
+      partnerItems: Object.fromEntries(personalItemKeys.map(key => [key, partnerVitals[key]])),
+      partnerVitals: { health: playerDeaths[1] ? 100 : partnerVitals.health, cors: partnerVitals.cors,
+        healthRecoveryDelay: partnerVitals.healthRecoveryDelay, fallDistance: partnerVitals.fallDistance },
+      rocks: snapshotRocks(rocks),
+      partnerRocks: partnerRocks.length ? snapshotRocks(partnerRocks) : undefined,
     });
     audio.play('buy');
-    currentRunHasSave = true;
     refreshLoadButton();
     saveSlot.value = String(selectedSlot);
     loadSlot.value = String(selectedSlot);
@@ -242,17 +376,39 @@ function loadGame() {
       || !Number.isFinite(saved.dayElapsed)) throw new Error('Invalid save');
     resetGame();
     activeSaveSlot = selectedSlot;
-    currentRunHasSave = true;
+    playerGraves.restore(saved.graves);
     saveSlot.value = String(selectedSlot);
     saveNameInput.value = typeof saved.name === 'string' ? saved.name.slice(0, 60) : 'Mein Spielstand';
-    for (const key of ['health', 'healthRecoveryDelay', 'fallDistance', 'score', 'cors', 'stones', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'passKey', 'abandonedUnlocked', 'archiveActivated', 'archiveRead', 'fuelTank', 'landingStrut', 'treasureScanned', 'treasureExcavated', 'treasureOpened', 'spacecraftRepaired', 'wormHorns', 'elapsed', 'flightHeight', 'flightVelocity',
+    for (const key of ['health', 'healthRecoveryDelay', 'fallDistance', 'score', 'cors', 'stones', 'copper', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'passKey', 'abandonedUnlocked', 'archiveActivated', 'archiveRead', 'fuelTank', 'landingStrut', 'treasureScanned', 'treasureExcavated', 'treasureOpened', 'spacecraftRepaired', 'truckCanister', 'truckBumper', 'truckRepaired', 'wormHorns', 'elapsed', 'flightHeight', 'flightVelocity',
       'faceYaw', 'cameraOrbitYaw', 'cameraPitch']) {
       if (Number.isFinite(saved.state[key])) state[key] = saved.state[key];
     }
+    state.copper = Math.max(0, Math.floor(state.copper));
+    state.salt = Math.max(0, Math.floor(state.salt));
     state.blueCrystals = Math.floor(THREE.MathUtils.clamp(state.blueCrystals, 0, state.crystals));
     // Preserve currency earned before the name changed to Cors.
     if (!Number.isFinite(saved.state.cors) && Number.isFinite(saved.state.gors)) state.cors = saved.state.gors;
     state.cors = Math.max(0, Math.floor(state.cors));
+    setPlayerNames(saved.playerNames);
+    astronautCustomizer.restore(saved.astronautColors);
+    for (const key of personalItemKeys) {
+      const count = saved.partnerItems?.[key];
+      if (Number.isFinite(count)) partnerVitals[key] = Math.max(0, Math.floor(count));
+    }
+    partnerVitals.blueCrystals = Math.min(partnerVitals.blueCrystals, partnerVitals.crystals);
+    partnerVitals.laserLevel = Math.min(partnerVitals.laserLevel, 3);
+    partnerVitals.jetpackLevel = Math.min(partnerVitals.jetpackLevel, 2);
+    partnerVitals.scannerLevel = Math.min(partnerVitals.scannerLevel, 3);
+    partnerVitals.spacecraftRepaired = Number(partnerVitals.spacecraftRepaired >= 1);
+    partnerVitals.fuelTank = Number(!partnerVitals.spacecraftRepaired && partnerVitals.fuelTank >= 1);
+    partnerVitals.landingStrut = Number(!partnerVitals.spacecraftRepaired && partnerVitals.landingStrut >= 1);
+    const vitals = saved.partnerVitals;
+    if (Number.isFinite(vitals?.health)) partnerVitals.health = THREE.MathUtils.clamp(vitals.health, 1, 100);
+    if (Number.isFinite(vitals?.cors)) partnerVitals.cors = Math.max(0, Math.floor(vitals.cors));
+    if (Number.isFinite(vitals?.healthRecoveryDelay)) {
+      partnerVitals.healthRecoveryDelay = THREE.MathUtils.clamp(vitals.healthRecoveryDelay, 0, HEALTH_RECOVERY_DELAY);
+    }
+    if (Number.isFinite(vitals?.fallDistance)) partnerVitals.fallDistance = Math.max(0, vitals.fallDistance);
     state.health = THREE.MathUtils.clamp(state.health, 1, 100);
     state.healthRecoveryDelay = Number.isFinite(saved.state.healthRecoveryDelay)
       ? THREE.MathUtils.clamp(state.healthRecoveryDelay, 0, HEALTH_RECOVERY_DELAY)
@@ -261,30 +417,61 @@ function loadGame() {
     state.laserLevel = Math.floor(THREE.MathUtils.clamp(state.laserLevel, 0, 3));
     state.jetpackLevel = Math.floor(THREE.MathUtils.clamp(state.jetpackLevel, 0, 2));
     state.passKey = state.passKey >= 1 ? 1 : 0;
-    state.abandonedUnlocked = state.passKey && state.abandonedUnlocked >= 1 ? 1 : 0;
+    state.abandonedUnlocked = state.abandonedUnlocked >= 1 ? 1 : 0;
     state.archiveRead = state.archiveRead >= 1 ? 1 : 0;
     state.archiveActivated = state.archiveActivated >= 1 || state.archiveRead ? 1 : 0;
+    garage.setLocked(!state.archiveRead);
     state.spacecraftRepaired = state.spacecraftRepaired >= 1 ? 1 : 0;
+    state.truckCanister = Math.floor(THREE.MathUtils.clamp(state.truckCanister, 0, TRUCK_CANISTER_COUNT));
+    state.truckBumper = state.truckBumper >= 1 ? 1 : 0;
+    state.truckRepaired = state.truckRepaired >= 1 ? 1 : 0;
+    setTruckLocation(state.truckRepaired ? saved.truckPosition : undefined);
+    syncTruckRepairProps();
     state.fuelTank = !state.spacecraftRepaired && state.fuelTank >= 1 ? 1 : 0;
     state.landingStrut = !state.spacecraftRepaired && state.landingStrut >= 1 ? 1 : 0;
-    state.treasureOpened = state.treasureOpened >= 1 || state.spacecraftRepaired || state.landingStrut ? 1 : 0;
+    state.treasureOpened = state.treasureOpened >= 1 || state.spacecraftRepaired || state.landingStrut
+      || partnerVitals.spacecraftRepaired || partnerVitals.landingStrut ? 1 : 0;
     state.treasureExcavated = state.treasureExcavated >= 1 || state.treasureOpened ? 1 : 0;
     state.treasureScanned = state.treasureScanned >= 1 || state.treasureExcavated ? 1 : 0;
     spaceTreasure.restore(state);
     spacecraft.setDamaged(!state.spacecraftRepaired);
+    if (state.spacecraftRepaired) spacecraft.resetFlight(saved.spacecraftPosition);
     state.scannerLevel = Math.floor(THREE.MathUtils.clamp(state.scannerLevel, 0, 3));
     state.wormHorns = Math.max(0, Math.floor(state.wormHorns));
     state.firstPerson = saved.state.firstPerson === true;
     state.weaponMode = saved.state.weaponMode === 'shots' ? 'shots' : 'beam';
     ship.position.fromArray(saved.position);
-    watchtower.lift.restore(saved.towerLift,ship.position);
+    if (state.truckRepaired && truckTouchesStructure(truckDrive.state)) {
+      const wasBesideTruck = garage.nearTruck(ship.position);
+      setTruckLocation();
+      if (wasBesideTruck) {
+        ship.position.copy(safeTruckExit());
+        state.flightHeight = state.flightVelocity = 0;
+      }
+    }
+    if (garage.isLocked() && garage.inside(ship.position)) {
+      ship.position.copy(garage.entrance);
+      state.flightHeight = state.flightVelocity = 0;
+    }
+    setSplitScreen(Array.isArray(saved.partner) && saved.partner.length === 4 && saved.partner.every(Number.isFinite), saved.partner);
+    splitScreenPartner.setFirstPerson(saved.partnerFirstPerson === true);
+    partnerWeaponMode = saved.partnerWeaponMode === 'shots' ? 'shots' : 'beam';
+    partnerVehicles?.restore({
+      truck: saved.partnerVehicles?.truck,
+      spacecraft: partnerVitals.spacecraftRepaired ? saved.partnerVehicles?.spacecraft : undefined,
+    });
+    syncPartnerVehicleProgress();
+    partnerOnLift = splitScreenEnabled && saved.partnerOnLift === true;
+    watchtower.lift.restore(saved.towerLift, partnerOnLift ? splitScreenPartner.avatar.position : ship.position);
+    if (partnerOnLift && watchtower.lift.isRiding()) splitScreenPartner.followLift(watchtower.lift.carry);
     ship.rotation.y = state.faceYaw;
-    astronautPreviousYaw = state.faceYaw;
+    astronautMotion.previousYaw = state.faceYaw;
     dayStartedAt = performance.now() - saved.dayElapsed * 1000;
     updateTerrainAroundPlayer();
     resetSceneryAroundPlayer();
     sandstorm.restore(saved.sandstorm);
     tornadoFlight.restore(saved.tornadoFlight);
+    partnerTornadoFlight.restore(saved.partnerTornadoFlight);
     sandworm.restoreWeakPointProgress(saved.sandwormWeakPoint);
     state.curseLifted = saved.curseLifted === true;
     if (state.curseLifted) document.querySelector('#curse-message').textContent = freedomMessageText;
@@ -294,18 +481,16 @@ function loadGame() {
       sandworm.repel(true);
       curseMessage.showOnce(state.curseLifted ? freedomMessageText : curseWarningText);
     }
-    saved.rocks?.forEach((entry, index) => {
-      if (rocks[index] && Array.isArray(entry.position) && entry.position.every(Number.isFinite)) {
-        rocks[index].position.fromArray(entry.position);
-        if (!rocks[index].userData.isCrystal) {
-          const rock = rocks[index];
-          rock.position.y = footprintGroundHeight(rock.position.x,rock.position.z) + rock.userData.groundOffset;
-        }
-        rocks[index].userData.laserDamage = Number.isFinite(entry.damage) ? entry.damage : 0;
-        if (rocks[index].userData.isBlueCrystal) rocks[index].visible = entry.visible !== false;
-      }
-    });
-    restoreBlueCrystalGroups();
+    restoreRocks(rocks, saved.rocks);
+    restoreBlueCrystalGroups(blueCrystalGroups);
+    if (Array.isArray(saved.partnerRocks)) {
+      if (!partnerRocks.length) createPartnerRocks(splitScreenPartner.avatar.position);
+      restoreRocks(partnerRocks, saved.partnerRocks);
+      restoreBlueCrystalGroups(partnerBlueCrystalGroups);
+    }
+    updatePartnerRocks();
+    copperMines.restore(saved.depletedCopperMines);
+    iceCrystals.restore(saved.depletedIceCrystals);
     updateInventoryResources();
     document.querySelector('#app').classList.toggle('is-first-person', state.firstPerson);
     updateHud();
@@ -316,8 +501,8 @@ function loadGame() {
 
 const playerMovement = {
   startZ: 2.15,
-  lateralSpeed: 4.8,
-  depthSpeed: 3.6,
+  lateralSpeed: 6,
+  depthSpeed: 4.5,
   sprintMultiplier: 2.6,
   jetpackLift: 9.5,
   jetpackGravity: 17.82,
@@ -331,9 +516,12 @@ const state = {
   fallDistance: 0,
   hurtCooldown: 0,
   hurtFlash: 0,
+  playerBeamCooldown: 0,
   score: 0,
   cors: 0,
   stones: 0,
+  copper: 0,
+  salt: 0,
   crystals: 0,
   blueCrystals: 0,
   laserLevel: 0,
@@ -344,6 +532,9 @@ const state = {
   archiveActivated: 0,
   archiveRead: 0,
   fuelTank: 0,
+  truckCanister: 0,
+  truckBumper: 0,
+  truckRepaired: 0,
   landingStrut: 0,
   treasureScanned: 0,
   treasureExcavated: 0,
@@ -381,6 +572,18 @@ const state = {
   sprintBlend: 0,
 };
 const activeKeys = new Set();
+const readPlayerGamepads = createPlayerGamepadReader();
+const primaryCallButton = createTapHoldButton();
+const partnerCallButton = createTapHoldButton();
+let partnerPad = null;
+const controllerMenus = ['controller-cursor', 'partner-controller-cursor'].map(id => ({
+  cursor: createGamepadCursor(id), direction: 0, repeat: 0, confirmHeld: false,
+}));
+let controllerUsing = false;
+let controllerConnected = false;
+let controllerFire = false;
+let controllerInput = { x: 0, y: 0, jetpack: false };
+let sprintEnabled = false;
 const playerGroundOffset = 1.0;
 let watchtowerGrounded = false;
 
@@ -425,7 +628,16 @@ function erosionMask(x, z) {
   return THREE.MathUtils.clamp(narrowCuts * 0.62 + crossCuts * 0.3, 0, 1);
 }
 
+function iceCoverageAt(x, z) {
+  return sampleIceCoverage(x, z, spacecraftSpawnZ);
+}
+
+function isInIceBiome(position) {
+  return iceCoverageAt(position.x, position.z) >= ICE_BIOME_COVERAGE;
+}
+
 function terrainHeight(x, z) {
+  const ice = iceCoverageAt(x, z);
   const broadUndulation = Math.sin(x * 0.035 + z * 0.022) * 0.18 + Math.cos(x * 0.026 - z * 0.031) * 0.14;
   const crust = fbm(x, z) * 0.68 + fbm(x + 91, z - 37) * 0.24;
   const lowHillNoise = smoothNoise(x * 0.012 + 11, z * 0.012 - 17);
@@ -434,11 +646,18 @@ function terrainHeight(x, z) {
   const compactedSoil = (smoothNoise(x * 0.11 - 21, z * 0.11 + 13) - 0.5) * 0.07;
   const sandHeight = duneHeight(x, z);
   const sandCover = THREE.MathUtils.smoothstep(sandHeight, 0, 2);
-  const naturalHeight = broadUndulation + (crust + occasionalHill + crackedCrust + compactedSoil) * (1 - sandCover * 0.92)
-    + sandHeight - 1.05;
+  const relief = desertLandformHeight(x, z);
+  const crashSiteClearance = relief === 0 ? 0 : THREE.MathUtils.smoothstep(
+    Math.hypot(x - spacecraftLocation.x, z - spacecraftLocation.z), 16, 36);
+  const naturalHeight = broadUndulation * (1 - ice * 0.4)
+    + (crust + occasionalHill + crackedCrust + compactedSoil) * (1 - sandCover * 0.92) * (1 - ice * 0.65)
+    + sandHeight * (1 - ice * 0.26) + relief * crashSiteClearance * (1 - sandCover) * (1 - ice * 0.2) - 1.05;
   const baseBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x - baseLocation.x, z - baseLocation.z), 10 * baseLayout.scale, 18 * baseLayout.scale);
   const abandonedBlend = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(x - abandonedLocation.x) / 9, Math.abs(z - abandonedLocation.z) / 11), 1, 1.65);
-  return THREE.MathUtils.lerp(THREE.MathUtils.lerp(naturalHeight, baseLocation.ground, baseBlend), abandonedLocation.ground, abandonedBlend);
+  const garageBlend = 1 - THREE.MathUtils.smoothstep(garageGroundEdge(x, z), 1, 1.55);
+  const outpostGround = THREE.MathUtils.lerp(THREE.MathUtils.lerp(naturalHeight, baseLocation.ground, baseBlend), abandonedLocation.ground, abandonedBlend);
+  const partnerGarageBlend = 1 - THREE.MathUtils.smoothstep(garageGroundEdge(x, z, partnerGarageLocation), 1, 1.55);
+  return THREE.MathUtils.lerp(outpostGround, garageLocation.ground, Math.max(garageBlend, partnerGarageBlend));
 }
 
 const renderer = new THREE.WebGLRenderer({
@@ -454,6 +673,67 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.95;
 
+const sceneRayTracing = createSceneRayTracing(renderer);
+const rayTracingToggle = document.querySelector('#ray-tracing-toggle');
+rayTracingToggle.disabled = !sceneRayTracing.supported;
+rayTracingToggle.checked = sceneRayTracing.supported && localStorage.getItem('rust-mesa-ray-tracing') === 'true';
+rayTracingToggle.addEventListener('change', () => {
+  localStorage.setItem('rust-mesa-ray-tracing', String(rayTracingToggle.checked));
+});
+
+const sceneryOrigin = new THREE.Vector3();
+const sceneryCameraOrigin = new THREE.Vector3();
+
+function renderGameScene() {
+  sceneryOrigin.copy(ship.position);
+  sceneryCameraOrigin.copy(camera.position);
+  if (isSplitScreenActive()) {
+    const width = primaryViewWidth();
+    const partnerCamera = splitScreenPartner.camera;
+    const partnerVisible = splitScreenPartner.avatar.visible;
+    const primaryVisible = ship.visible;
+    const primaryCameraVisible = camera.visible;
+    const wormVisible = sandworm.object.visible;
+    renderer.setScissorTest(true);
+    try {
+      renderer.setViewport(0, 0, width, innerHeight);
+      renderer.setScissor(0, 0, width, innerHeight);
+      sandworm.object.visible = wormVisible && !isInIceBiome(ship.position);
+      renderer.render(scene, camera);
+      ship.visible = (!truckRide && !aboardSpacecraft) || primaryVisible;
+      camera.visible = false;
+      partnerCamera.visible = true;
+      if (!playerDeaths[1] && !partnerVehicles?.mode && splitScreenPartner.firstPerson) splitScreenPartner.avatar.visible = false;
+      skyDome.position.copy(partnerCamera.position);
+      sceneryOrigin.copy(splitScreenPartner.avatar.position);
+      sceneryCameraOrigin.copy(partnerCamera.position);
+      materials.ground.userData.viewOrigin.value = splitScreenPartner.avatar.position;
+      positionSunAndShadows(partnerCamera.position, splitScreenPartner.avatar.position);
+      renderer.setViewport(width, 0, innerWidth - width, innerHeight);
+      renderer.setScissor(width, 0, innerWidth - width, innerHeight);
+      sandworm.object.visible = wormVisible && !isInIceBiome(splitScreenPartner.avatar.position);
+      renderer.render(scene, partnerCamera);
+    } finally {
+      ship.visible = primaryVisible;
+      camera.visible = primaryCameraVisible;
+      partnerCamera.visible = false;
+      splitScreenPartner.avatar.visible = partnerVisible;
+      sandworm.object.visible = wormVisible;
+      skyDome.position.copy(camera.position);
+      sceneryOrigin.copy(ship.position);
+      sceneryCameraOrigin.copy(camera.position);
+      materials.ground.userData.viewOrigin.value = ship.position;
+      positionSunAndShadows(camera.position, ship.position);
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, innerWidth, innerHeight);
+    }
+  } else if (rayTracingToggle.checked) {
+    sceneRayTracing.render(scene, camera, keyLight, chestFlashlightBeam, materials.ground);
+  } else {
+    renderer.render(scene, camera);
+  }
+}
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xa7bfca);
 scene.fog = new THREE.Fog(0xb7a89f, CLEAR_FOG_NEAR, CLEAR_FOG_FAR);
@@ -466,8 +746,8 @@ function showWeatherNotice(text) {
   audio.play('message');
 }
 const sandstorm = createSandstorm(scene,
-  () => showWeatherNotice(stormWarningText),
-  () => showWeatherNotice('DER SANDSTURM HAT SICH VERZOGEN'), terrainHeight);
+  blizzard => showWeatherNotice(blizzard ? blizzardWarningText : stormWarningText),
+  blizzard => showWeatherNotice(blizzard ? 'DER BLIZZARD HAT SICH VERZOGEN' : 'DER SANDSTURM HAT SICH VERZOGEN'), terrainHeight);
 
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 720);
 scene.add(camera);
@@ -485,14 +765,11 @@ const sunHorizontalDirection = new THREE.Vector3(sunDirection.x, 0, sunDirection
 const daylightColors = {
   nightSky: new THREE.Color(0x0a1328),
   nightAmbient: new THREE.Color(0x7387ad),
-  nightCloud: new THREE.Color(0x293449),
-  dayCloud: new THREE.Color(0xffffff),
-  twilightCloud: new THREE.Color(0xe9a08c),
-  daySky: new THREE.Color(0x729fc7),
+  daySky: new THREE.Color(0x458acf),
   dayAmbient: new THREE.Color(0xc7dbea),
   groundBounce: new THREE.Color(0xa18469),
   nightHorizon: new THREE.Color(0x252c40),
-  dayHorizon: new THREE.Color(0xc7c7bc),
+  dayHorizon: new THREE.Color(0xd1dedc),
   sunset: new THREE.Color(0xe99261),
   nightGround: new THREE.Color(0x292639),
   dayGround: new THREE.Color(0xba8165),
@@ -543,6 +820,8 @@ const skyDome = new THREE.Mesh(
       sunDirection: { value: sunDirection },
       dawnStrength: { value: 0 },
       stormStrength: { value: 0 },
+      stormSnow: { value: 0 },
+      cloudNoise: { value: createCloudNoiseTexture() },
     },
     vertexShader: `
       varying vec3 vLocalPosition;
@@ -562,6 +841,7 @@ const skyDome = new THREE.Mesh(
       uniform vec3 sunDirection;
       uniform float dawnStrength;
       uniform float stormStrength;
+      uniform float stormSnow;
       float starHash(vec2 cell) {
         return fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
       }
@@ -585,10 +865,11 @@ const skyDome = new THREE.Mesh(
         }
         return value;
       }
+      ${daylightCloudShader}
       void main() {
         vec3 direction = normalize(vLocalPosition);
         float h = direction.y;
-        vec3 sky = mix(horizonColor, topColor, smoothstep(0.05, 0.86, h));
+        vec3 sky = mix(horizonColor, topColor, smoothstep(0.01, 0.46, h));
         sky = mix(groundGlow, sky, smoothstep(-0.18, 0.18, h));
         float sunAlignment = clamp(dot(direction, sunDirection), -1.0, 1.0);
         float sunAngle = acos(sunAlignment);
@@ -603,7 +884,9 @@ const skyDome = new THREE.Mesh(
         sky = mix(sky, vec3(0.68, 0.24, 0.085), sunsetHaze * 0.64);
         float dawnGlow = exp(-sunAngle * sunAngle / 0.13)
           * exp(-abs(h) * 9.0) * dawnStrength * (1.0 - stormStrength);
-        sky += vec3(0.34, 0.115, 0.028) * dawnGlow;
+        sky += vec3(1.38, 0.76, 0.27) * dawnGlow;
+        float backlight = pow(max(sunAlignment, 0.0), 40.0) * dawnStrength;
+        sky += vec3(1.15, 0.73, 0.32) * backlight * (1.0 - stormStrength);
         float opposite = pow(max(-azimuth, 0.0), 2.0) * dawnStrength;
         float twilightBelt = exp(-pow((h - 0.10) / 0.065, 2.0));
         sky = mix(sky, vec3(0.24, 0.15, 0.23), opposite * twilightBelt * 0.3);
@@ -651,6 +934,7 @@ const skyDome = new THREE.Mesh(
           ? mix(vec3(1.0, 0.78, 0.57), vec3(1.0, 0.94, 0.86), temperature / 0.22)
           : mix(vec3(1.0, 0.98, 0.94), vec3(0.76, 0.86, 1.0), (temperature - 0.22) / 0.78);
         sky += starColor * stars * 2.5;
+        sky = blendDaylightClouds(sky, direction);
         if (stormStrength > 0.001) {
           // Project onto a broad ceiling: no spherical seams or isolated sprite puffs.
           vec2 ceiling = direction.xz / max(0.16, direction.y + 0.22) * 2.2;
@@ -662,6 +946,8 @@ const skyDome = new THREE.Mesh(
           float daylight = smoothstep(-0.2, 0.3, sunDirection.y);
           vec3 underside = mix(vec3(0.075, 0.085, 0.11), vec3(0.21, 0.20, 0.185), daylight);
           vec3 dustLight = mix(vec3(0.16, 0.15, 0.14), vec3(0.48, 0.40, 0.31), daylight);
+          underside = mix(underside, mix(vec3(0.076, 0.105, 0.16), vec3(0.32, 0.42, 0.52), daylight), stormSnow);
+          dustLight = mix(dustLight, mix(vec3(0.145, 0.20, 0.28), vec3(0.7, 0.81, 0.9), daylight), stormSnow);
           float relief = clamp(0.45 + (litDensity - density) * 3.2 + underlayer * 0.25, 0.05, 0.95);
           vec3 overcast = mix(underside, dustLight, relief);
           overcast *= 0.82 + density * 0.28;
@@ -678,7 +964,7 @@ const skyDome = new THREE.Mesh(
     `,
   }),
 );
-installPlanetHorizon(skyDome,terrainHeight);
+installPlanetHorizon(skyDome,terrainHeight,spacecraftSpawnZ);
 skyDome.frustumCulled = false;
 scene.add(skyDome);
 
@@ -687,8 +973,8 @@ function createSunTexture() {
   textureCanvas.width=textureCanvas.height=size;
   const context=textureCanvas.getContext('2d');
   const halo=context.createRadialGradient(center,center,62,center,center,center);
-  halo.addColorStop(0,'rgba(255,248,230,0.24)');
-  halo.addColorStop(0.15,'rgba(255,239,210,0.08)');
+  halo.addColorStop(0,'rgba(255,250,229,0.42)');
+  halo.addColorStop(0.15,'rgba(255,239,210,0.17)');
   halo.addColorStop(0.5,'rgba(255,231,195,0.018)');
   halo.addColorStop(1,'rgba(255,231,195,0)');
   context.fillStyle=halo;context.fillRect(0,0,size,size);
@@ -715,7 +1001,7 @@ const sun = new THREE.Sprite(new THREE.SpriteMaterial({
 // The disc occupies one quarter of the texture; scale it for a clearly visible sun.
 const sunSize = 2 * sunDistance * Math.tan(THREE.MathUtils.degToRad(SUN_ANGULAR_DIAMETER) / 2) / 0.25;
 sun.scale.set(sunSize, sunSize, 1);
-sun.renderOrder = 1;
+configureSunOcclusion(sun,skyDome.material.uniforms.planetHeight);
 sun.frustumCulled = false;
 scene.add(sun);
 
@@ -733,16 +1019,22 @@ function updateSunAndKeyLight() {
   const daylight = THREE.MathUtils.smoothstep(sunDirection.y, -0.18, 0.4);
   const upperSkyDaylight = THREE.MathUtils.smoothstep(sunDirection.y, -0.04, 0.45);
 
-  const sunset = (1 - THREE.MathUtils.smoothstep(Math.abs(sunDirection.y + 0.025), 0, 0.3)) * THREE.MathUtils.smoothstep(sunDirection.y, -0.2, 0.02);
+  const sunset = (1 - THREE.MathUtils.smoothstep(Math.abs(sunDirection.y - 0.055), 0.028, 0.33))
+    * THREE.MathUtils.smoothstep(sunDirection.y, -0.14, 0.01);
   const colors = daylightColors;
   const sky = skyDome.material.uniforms;
   sky.nightStrength.value = 1 - THREE.MathUtils.smoothstep(sunDirection.y, -0.25, 0.02);
+  const truckLightLevel = THREE.MathUtils.smoothstep(sky.nightStrength.value, 0.08, 0.75);
+  garage.setLights(truckLightLevel);
+  if (isSplitScreenActive()) partnerVehicles?.garage.setLights(truckLightLevel);
   sky.starTime.value = elapsedSeconds;
   const stormCover = sandstorm.getIntensity();
   const lighting = solarLighting(sunDirection.y,stormCover);
   sky.stormStrength.value = stormCover;
+  sky.stormSnow.value = Number(sandstorm.isBlizzard());
   sky.starAngle.value = sunAngle;
-  visorMaterial.envMapIntensity = THREE.MathUtils.lerp(0.85, 0.4, sky.nightStrength.value);
+  const visorReflection = THREE.MathUtils.lerp(0.54, 0.26, sky.nightStrength.value);
+  visor.material.envMapIntensity = clonePartnerNode(visor).material.envMapIntensity = visorReflection;
   sky.dawnStrength.value = sunset;
   sky.topColor.value.copy(colors.nightSky).lerp(colors.daySky, upperSkyDaylight)
     .multiplyScalar(THREE.MathUtils.lerp(1,0.88,upperSkyDaylight));
@@ -756,11 +1048,8 @@ function updateSunAndKeyLight() {
   hemi.groundColor.copy(colors.nightGround).lerp(colors.groundBounce,daylight);
   renderer.toneMappingExposure = lighting.exposure;
   scene.environmentIntensity = lighting.environment;
-  for (const material of cloudMaterials) {
-    material.opacity = 0.64 * (1 - stormCover);
-    material.color.copy(colors.nightCloud).lerp(colors.dayCloud, daylight)
-      .lerp(colors.twilightCloud, sunset * 0.65);
-  }
+  desertEnvironment.update(sky.topColor.value, sky.horizonColor.value, sky.groundGlow.value,
+    sunDirection, sunset, sky.nightStrength.value, stormCover);
   crystalMaterial.emissiveIntensity = THREE.MathUtils.lerp(5.5, 0.4, daylight);
   blueCrystalMaterial.emissiveIntensity = THREE.MathUtils.lerp(3.5, 0.35, daylight);
   for (const material of [...crystalDebrisMaterials, ...blueCrystalDebrisMaterials]) {
@@ -771,13 +1060,17 @@ function updateSunAndKeyLight() {
   sun.material.color.copy(keyLight.color);
   sun.material.opacity = lighting.sunOpacity;
   sun.visible = sun.material.opacity > 0;
-  sun.position.copy(camera.position).addScaledVector(sunDirection, sunDistance);
+  positionSunAndShadows(camera.position, ship.position);
+}
+
+function positionSunAndShadows(viewPosition, playerPosition) {
+  sun.position.copy(viewPosition).addScaledVector(sunDirection, sunDistance);
   // Stabilize the shadow map in light space as the explorer walks.
   shadowUp.crossVectors(shadowRight,sunDirection).normalize();
   const texel=64/keyLight.shadow.mapSize.x;
-  keyLight.target.position.copy(ship.position);
+  keyLight.target.position.copy(playerPosition);
   for(const axis of [shadowRight,shadowUp]) {
-    const coordinate=ship.position.dot(axis);
+    const coordinate=playerPosition.dot(axis);
     keyLight.target.position.addScaledVector(axis,Math.round(coordinate/texel)*texel-coordinate);
   }
   keyLight.position.copy(keyLight.target.position).addScaledVector(sunDirection,keyLightDistance);
@@ -837,21 +1130,21 @@ const materials = {
     roughness: 0.55,
     metalness: 0.1,
   }),
-  rubber: new THREE.MeshStandardMaterial({
+  rubber: surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x15191d,
     roughness: 0.78,
     metalness: 0.02,
-  }),
+  }), 'rubber'),
   metalTrim: new THREE.MeshStandardMaterial({
     color: 0xb8c1c0,
     roughness: 0.36,
     metalness: 0.54,
   }),
-  bootTread: new THREE.MeshStandardMaterial({
+  bootTread: surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x080a0c,
     roughness: 0.88,
     metalness: 0.03,
-  }),
+  }), 'rubber'),
   laserGun: new THREE.MeshStandardMaterial({
     color: 0x20262d,
     roughness: 0.46,
@@ -903,29 +1196,20 @@ const materials = {
     roughness: 0.5,
     metalness: 0.22,
   }),
-  helmetGlass: new THREE.MeshStandardMaterial({
-    color: 0xffd36a,
-    roughness: 0.08,
-    metalness: 0.72,
-    emissive: 0x5b3000,
-    emissiveIntensity: 0.28,
-    transparent: true,
-    opacity: 0.9,
-  }),
-  ground: createTerrainSurfaceMaterial(),
+  ground: createTerrainSurfaceMaterial({ iceBiomes: true }),
   distantGround: new THREE.MeshStandardMaterial({
     roughness: 0.99,
     metalness: 0,
     vertexColors: true,
     fog: false,
   }),
-  hill: new THREE.MeshStandardMaterial({
+  hill: surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x8e5137,
     roughness: 0.98,
     metalness: 0,
     emissive: 0x3a160d,
     emissiveIntensity: 0.08,
-  }),
+  }), 'mineral'),
   grass: new THREE.MeshStandardMaterial({
     color: 0x5d5a36,
     roughness: 0.96,
@@ -973,27 +1257,27 @@ const materials = {
     metalness: 0.01,
     flatShading: true,
   }),
-  mountain: new THREE.MeshStandardMaterial({
+  mountain: surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x8f4a35,
     roughness: 0.99,
     metalness: 0,
     flatShading: true,
     fog: false,
-  }),
-  mountainDark: new THREE.MeshStandardMaterial({
+  }), 'mineral'),
+  mountainDark: surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x5f2d22,
     roughness: 1,
     metalness: 0,
     flatShading: true,
     fog: false,
-  }),
-  scree: new THREE.MeshStandardMaterial({
+  }), 'mineral'),
+  scree: surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x9b573a,
     roughness: 1,
     metalness: 0,
     flatShading: true,
     fog: false,
-  }),
+  }), 'mineral'),
   mesaStrata: new THREE.MeshStandardMaterial({
     color: 0x6d3828,
     roughness: 1,
@@ -1045,7 +1329,7 @@ document.querySelector('#app').append(spacecraftHint);
 spacecraftHint.addEventListener('click', toggleSpacecraft);
 
 function toggleSpacecraft() {
-  if (!state.running || inventory.open || pauseMenu.open || tradeMenu.open || archiveMenu.open || towerMenu.open) return;
+  if (!state.running || playerPanel() || globalDialog()) return;
   if (aboardSpacecraft) {
     if (!spacecraft.isLanded()) return;
     if (!spacecraftExitRequested) {
@@ -1058,18 +1342,7 @@ function toggleSpacecraft() {
   }
   if (!spacecraft.nearEntrance(ship.position) || seatedBench) return;
   if (!state.spacecraftRepaired) {
-    const result = repairSpacecraft(state);
-    if (result === 'success') {
-      spacecraft.setDamaged(false);
-      audio.play('buy');
-      curseMessage.show('Raumschiff repariert · Bereit zum Abheben');
-      updateInventoryResources();
-    } else {
-      audio.play('ui');
-      curseMessage.show(result === 'tank' ? 'Lies das Notfallarchiv im verlassenen Gebäude und berge den Treibstofftank.'
-        : result === 'landing-strut' ? 'Nutze Trasure Scan im Wachturm und berge die Landestütze aus der Space-Schatztruhe.'
-        : 'Für die Reparatur brauchst du 30 Kristalle plus 20 blaue Kristalle.');
-    }
+    repairSpacecraftForPlayer();
     return;
   }
   aboardSpacecraft = true;
@@ -1095,6 +1368,26 @@ function toggleSpacecraft() {
   setDefaultCameraPerspective();
   captureGameMouse();
 }
+function repairSpacecraftForPlayer(partner = false) {
+  const items = partner ? partnerVitals : state;
+  const craft = partner ? partnerVehicles.spacecraft : spacecraft;
+  const effectsAudio = partner ? partnerAudio : audio;
+  const result = repairSpacecraft(items);
+  if (result === 'success') {
+    craft.setDamaged(false);
+    effectsAudio.play('buy');
+    curseMessage.show('Raumschiff repariert · Bereit zum Abheben');
+    updateInventoryResources();
+  } else {
+    effectsAudio.play('ui');
+    curseMessage.show(result === 'tank' ? 'Lies das Notfallarchiv im verlassenen Gebäude und berge den Treibstofftank.'
+      : result === 'landing-strut' ? 'Nutze Trasure Scan im Wachturm und berge die Landestütze aus der Space-Schatztruhe.'
+      : result === 'copper' ? 'Für die Reparatur der Landestütze brauchst du 20 Kupfer aus einer Kupfermine.'
+      : result === 'salt' ? 'Für die Reparatur brauchst du 100 Salz aus Eiskristallen.'
+      : 'Für die Reparatur brauchst du 30 Kristalle plus 20 blaue Kristalle.');
+  }
+}
+
 function completeSpacecraftExit() {
   aboardSpacecraft = false;
   spacecraftThirdPerson = false;
@@ -1111,13 +1404,31 @@ function completeSpacecraftExit() {
   captureGameMouse();
 }
 const abandonedBuilding = createAbandonedBuilding(scene);
+const garage = createServiceGarage(scene, terrainHeight);
+const primaryTruckLaser = createTruckMiningLaser(scene, garage.truck);
+syncTruckRepairProps();
+const spaceTruckHint = document.querySelector('#space-truck-hint');
+const garageLockHint = document.querySelector('#garage-lock-hint');
+const truckDrivingHint = document.querySelector('#truck-driving-hint');
+const truckTouchControls = document.querySelector('#truck-touch-controls');
+const truckTouchInput = new Map();
+let truckRide = null;
 const watchtower = createWatchtower(scene,terrainHeight);
 const spaceTreasure = createSpaceTreasure(scene,terrainHeight);
-const updateBuildingVisibility = createBuildingVisibility([
-  planetaryBase.group, abandonedBuilding.group, watchtower.group,
-]);
-const wormBuildingBounds = [planetaryBase.group, abandonedBuilding.group, watchtower.group].map(building => new THREE.Box3().setFromObject(building));
-const sandworm = createSandworm(terrainHeight, () => { if (curseMessage.showOnce(curseWarningText)) audio.play('message'); }, wormBuildingBounds);
+const playerGraves = createPlayerGraves(scene, document.querySelector('#app'), terrainHeight, [...graveItemKeys, ...sharedInventoryKeys]);
+const buildings = [planetaryBase.group, abandonedBuilding.group, watchtower.group, garage.group];
+const buildingAndTruck = [...buildings, garage.truck];
+const updateBuildingVisibility = createBuildingVisibility(buildings);
+const wormBuildingBounds = buildings.map(building => new THREE.Box3().setFromObject(building));
+const truckBuildingObstacles = wormBuildingBounds.slice(0, -1).map(bounds => ({
+  x: (bounds.min.x + bounds.max.x) / 2, z: (bounds.min.z + bounds.max.z) / 2,
+  halfWidth: (bounds.max.x - bounds.min.x) / 2, halfLength: (bounds.max.z - bounds.min.z) / 2,
+  bottom: bounds.min.y, top: bounds.max.y,
+}));
+const truckSpacecraftBounds = new THREE.Box3();
+const truckRockBounds = new THREE.Box3();
+const sandworm = createSandworm(terrainHeight, () => { if (curseMessage.showOnce(curseWarningText)) audio.play('message'); },
+  wormBuildingBounds, position => !isInIceBiome(position));
 world.add(sandworm.object);
 
 const rustDark = new THREE.Color(0x623727);
@@ -1127,13 +1438,19 @@ const ochre = new THREE.Color(0x8f7651);
 const washDark = new THREE.Color(0x6c3f30);
 const paleDust = new THREE.Color(0xc08a5d);
 const paleClay = new THREE.Color(0xb99c7a);
+const glacierIce = new THREE.Color(0x8fb9ce);
+const snow = new THREE.Color(0xe4edf1);
+const regionalColor = new THREE.Color();
 const terrainTileSize = TERRAIN_TILE_SIZE;
 const terrainTileSegments = 128;
+const truckDrive = createTruckDrive(garage.truckHome, footprintGroundHeight);
 const terrainTiles = [];
+const terrainTileRadius = 3;
 
 function updateTerrainTileGeometry(tile, centerX, centerZ) {
   const positions = tile.geometry.attributes.position;
   const colors = tile.geometry.attributes.color;
+  const iceCoverages = tile.geometry.attributes.iceCoverage;
 
   for (let i = 0; i < positions.count; i += 1) {
     const x = positions.getX(i);
@@ -1146,7 +1463,8 @@ function updateTerrainTileGeometry(tile, centerX, centerZ) {
     const floorClearance = 0.12 * (1 - THREE.MathUtils.smoothstep(baseEdge, 6.1 * baseLayout.scale, 7.1 * baseLayout.scale));
     const abandonedEdge = Math.max(Math.abs(worldX - abandonedLocation.x) / 8.5, Math.abs(worldZ - abandonedLocation.z) / 10.5);
     const abandonedClearance = 0.16 * (1 - THREE.MathUtils.smoothstep(abandonedEdge, 1, 1.25));
-    const height = terrainHeight(worldX, worldZ) - Math.max(floorClearance, abandonedClearance);
+    const garageClearance = Math.max(garageFloorClearance(worldX, worldZ), garageFloorClearance(worldX, worldZ, partnerGarageLocation));
+    const height = terrainHeight(worldX, worldZ) - Math.max(floorClearance, abandonedClearance, garageClearance);
     const wash = erosionMask(worldX, worldZ);
     positions.setY(i, height);
 
@@ -1164,54 +1482,54 @@ function updateTerrainTileGeometry(tile, centerX, centerZ) {
     color.lerp(washDark, wash * 0.12 + THREE.MathUtils.clamp((ironBand - 0.78) * 0.16, 0, 0.08));
     color.lerp(rustDark, THREE.MathUtils.clamp((grit - 0.82) * 0.28, 0, 0.08));
     color.lerp(paleClay, THREE.MathUtils.clamp((mica - 0.86) * 0.18, 0, 0.05));
+    const ice = iceCoverageAt(worldX, worldZ);
+    let surfaceIce = ice;
+    if (ice > 0) {
+      const drifts = smoothNoise(worldX * 0.042 + 51, worldZ * 0.033 - 12);
+      surfaceIce += ice * (1 - ice) * (drifts * 2 - 1);
+      const snowCover = THREE.MathUtils.smoothstep(mineralNoise - wash * 0.24, 0.14, 0.7);
+      const frost = regionalColor.copy(glacierIce).lerp(snow, snowCover).multiplyScalar(0.9 + surfaceNoise * 0.14);
+      color.lerp(frost, surfaceIce);
+    }
+    iceCoverages.setX(i, surfaceIce);
     colors.setXYZ(i, color.r, color.g, color.b);
   }
 
   positions.needsUpdate = true;
   colors.needsUpdate = true;
+  iceCoverages.needsUpdate = true;
   tile.geometry.computeVertexNormals();
   tile.geometry.computeBoundingBox();
   tile.geometry.computeBoundingSphere();
   tile.position.set(centerX, 0, centerZ);
-  tile.userData.centerX = centerX;
-  tile.userData.centerZ = centerZ;
 }
 
-function createTerrainTile(offsetX, offsetZ) {
+function createTerrainTile() {
   const geometry = new THREE.PlaneGeometry(terrainTileSize, terrainTileSize, terrainTileSegments, terrainTileSegments);
   geometry.rotateX(-Math.PI / 2);
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count * 3), 3));
+  geometry.setAttribute('iceCoverage', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count), 1));
 
   const tile = new THREE.Mesh(geometry, materials.ground);
   // Blend terrain before dust and other transparent effects; keep ground depth.
   tile.renderOrder = -1;
   tile.receiveShadow = true;
-  tile.userData = { offsetX, offsetZ, centerX: null, centerZ: null };
   terrainTiles.push(tile);
   world.add(tile);
   return tile;
+  return tile;
 }
 
-for (let offsetX = -3; offsetX <= 3; offsetX += 1) {
-  for (let offsetZ = -3; offsetZ <= 3; offsetZ += 1) {
-    createTerrainTile(offsetX, offsetZ);
-  }
-}
+for (let i = 0; i < (terrainTileRadius * 2 + 1) ** 2; i++) createTerrainTile();
+const updateTerrainWindow = createTerrainTileWindow(terrainTiles, terrainTileSize, terrainTileRadius, updateTerrainTileGeometry, createTerrainTile);
 
-function updateTerrainAroundPlayer() {
-  const gridX = Math.round(ship.position.x / terrainTileSize);
-  const gridZ = Math.round(ship.position.z / terrainTileSize);
-
-  for (const tile of terrainTiles) {
-    const centerX = (gridX + tile.userData.offsetX) * terrainTileSize;
-    const centerZ = (gridZ + tile.userData.offsetZ) * terrainTileSize;
-    if (tile.userData.centerX !== centerX || tile.userData.centerZ !== centerZ) {
-      updateTerrainTileGeometry(tile, centerX, centerZ);
-    }
-  }
+function updateTerrainAroundPlayer(budget) {
+  updateTerrainWindow(ship.position.x, ship.position.z, budget, partnerWorldPosition());
 }
 
 const dustGeometry = new THREE.BufferGeometry();
+const desertDustColor = new THREE.Color(0xc58b5d);
+const iceDustColor = new THREE.Color(0xd0e5ed);
 const dustCount = 520;
 const dustPositions = new Float32Array(dustCount * 3);
 const dustDrift = new Float32Array(dustCount * 2);
@@ -1228,7 +1546,7 @@ dustGeometry.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3
 const dust = new THREE.Points(
   dustGeometry,
   new THREE.PointsMaterial({
-    color: 0xc58b5d,
+    color: desertDustColor,
     size: 0.105,
     transparent: true,
     opacity: 0.24,
@@ -1649,6 +1967,15 @@ const naturalRockMaterials = [materials.rock, materials.rockDark, materials.rock
   .map((base,index) => createNaturalStoneMaterial(base,index));
 
 const rocks = [];
+const partnerRocks = [];
+const partnerBlueCrystalGroups = [];
+const stonePlacement = { height: 0.18, spawnRange: 146, minimumDistance: 14, streamRange: 184 };
+const copperMines = createCopperMines(world, footprintGroundHeight, (x, z) =>
+  garageGroundEdge(x, z) >= 1.15 && duneHeight(x, z) < 0.5 && [baseLocation, abandonedLocation, spacecraftLocation, watchtowerLocation, treasureLocation]
+    .every(site => Math.hypot(x - site.x, z - site.z) > 28));
+const iceCrystals = createIceCrystals(world, terrainHeight,
+  (x, z) => iceCoverageAt(x, z) >= 0.72, createCrystalGeometry);
+const miningTargets = () => [...rocks, ...partnerRocks, ...copperMines.deposits(), ...iceCrystals.deposits()];
 for (let i = 0; i < 150; i += 1) {
   const side = i % 2 === 0 ? -1 : 1;
   const x = side * THREE.MathUtils.randFloat(4.6, 40);
@@ -1676,12 +2003,12 @@ for (let i = 0; i < 150; i += 1) {
 }
 
 // One rare violet deposit shares the area with ordinary rocks and small blue crystals.
-const crystalMaterial = new THREE.MeshPhysicalMaterial({
+const crystalMaterial = surfaceFinish(new THREE.MeshPhysicalMaterial({
   color: 0xc3a0e8, emissive: 0x351452, emissiveIntensity: 0.4,
   roughness: 0.22, metalness: 0, flatShading: true,
   clearcoat: 0.65, clearcoatRoughness: 0.16,
   ior: 1.54, specularIntensity: 1, vertexColors: true,
-});
+}), 'crystal');
 // Preserve mineral variations in the glow instead of washing out the facets at night.
 crystalMaterial.onBeforeCompile = (shader) => {
   shader.fragmentShader = shader.fragmentShader.replace(
@@ -1797,23 +2124,27 @@ for (let index = 0; index < 8; index++) {
   }
 }
 
-function placeBlueCrystalGroup(cluster, origin, range = 146, minDistance = 18) {
+function placeBlueCrystalGroup(cluster, origin, range = 146, minDistance = 18, entering = false) {
   // Keep a nearby group discoverable; spread the others across the surrounding world.
-  const scatterRange = cluster === blueCrystalGroups[0] ? Math.min(range, 48) : range;
+  const nearby = cluster === blueCrystalGroups[0] || cluster === partnerBlueCrystalGroups[0];
+  const scatterRange = !entering && nearby ? Math.min(range, 48) : range;
+  const groups = [...blueCrystalGroups, ...partnerBlueCrystalGroups];
+  const solidRocks = [...rocks, ...partnerRocks].filter(rock => !rock.userData.isBlueCrystal && rock.visible);
   for (let attempt = 0; attempt < 120; attempt++) {
-    const px = origin.x + THREE.MathUtils.randFloatSpread(scatterRange * 2);
-    const pz = origin.z + THREE.MathUtils.randFloatSpread(scatterRange * 2);
+    const { x, z } = scatterOffset(scatterRange, entering);
+    const px = origin.x + x;
+    const pz = origin.z + z;
     if (Math.hypot(px - origin.x, pz - origin.z) < minDistance) continue;
-    if (blueCrystalGroups.some(other => other !== cluster && other.placed && Math.hypot(px - other.x, pz - other.z) < 10)) continue;
+    if (groups.some(other => other !== cluster && other.placed && Math.hypot(px - other.x, pz - other.z) < 10)) continue;
     const blocked = cluster.members.some(crystal => {
       const cx = px + crystal.userData.offsetX, cz = pz + crystal.userData.offsetZ;
       return (Math.abs(cx - baseLocation.x) < 12 * baseLayout.scale + 3 && Math.abs(cz - baseLocation.z) < 12 * baseLayout.scale + 3)
         || (Math.abs(cx - abandonedLocation.x) < 14 && Math.abs(cz - abandonedLocation.z) < 17)
+        || garageGroundEdge(cx, cz) < 1.15
         || Math.hypot(cx - spacecraft.group.position.x, cz - spacecraft.group.position.z) < 12
         || Math.hypot(cx-watchtowerLocation.x,cz-watchtowerLocation.z)<8
         || Math.hypot(cx-treasureLocation.x,cz-treasureLocation.z)<4
-        || rocks.some(rock => !rock.userData.isBlueCrystal && rock.visible
-          && Math.hypot(cx - rock.position.x, cz - rock.position.z) < (rock.userData.hitRadius || 1) + 0.5);
+        || solidRocks.some(rock => Math.hypot(cx - rock.position.x, cz - rock.position.z) < (rock.userData.hitRadius || 1) + 0.5);
     });
     if (blocked) continue;
     cluster.x = px; cluster.z = pz; cluster.placed = true;
@@ -1821,8 +2152,9 @@ function placeBlueCrystalGroup(cluster, origin, range = 146, minDistance = 18) {
       const cx = px + crystal.userData.offsetX, cz = pz + crystal.userData.offsetZ;
       crystal.position.set(cx, terrainHeight(cx, cz) + 0.04, cz);
       crystal.visible = true;
+      crystal.userData.depleted = false;
       crystal.userData.laserDamage = 0;
-      if (damagedRock === crystal) damagedRock = null;
+      clearRockProgress(crystal);
     }
     return;
   }
@@ -1833,12 +2165,34 @@ function resetBlueCrystalGroups(origin) {
   for (const cluster of blueCrystalGroups) placeBlueCrystalGroup(cluster, origin);
 }
 
-function restoreBlueCrystalGroups() {
-  for (const cluster of blueCrystalGroups) {
+function restoreBlueCrystalGroups(groups) {
+  for (const cluster of groups) {
     cluster.x = cluster.members.reduce((sum, crystal) => sum + crystal.position.x - crystal.userData.offsetX, 0) / cluster.members.length;
     cluster.z = cluster.members.reduce((sum, crystal) => sum + crystal.position.z - crystal.userData.offsetZ, 0) / cluster.members.length;
     cluster.placed = true;
   }
+}
+
+function snapshotRocks(deposits) {
+  return deposits.map(rock => ({ position: rock.position.toArray(), damage: rock.userData.laserDamage || 0,
+    ...(rock.userData.isBlueCrystal ? { visible: !rock.userData.depleted } : {}) }));
+}
+
+function restoreRocks(deposits, saved) {
+  if (!Array.isArray(saved)) return;
+  saved.forEach((entry, index) => {
+    const rock = deposits[index];
+    if (!rock || !Array.isArray(entry?.position) || entry.position.length !== 3 || !entry.position.every(Number.isFinite)) return;
+    rock.position.fromArray(entry.position);
+    if (!rock.userData.isCrystal) {
+      rock.position.y = footprintGroundHeight(rock.position.x, rock.position.z) + rock.userData.groundOffset;
+    }
+    rock.userData.laserDamage = Number.isFinite(entry.damage) ? entry.damage : 0;
+    if (rock.userData.isBlueCrystal) {
+      rock.userData.depleted = entry.visible === false;
+      rock.visible = !rock.userData.depleted;
+    }
+  });
 }
 resetBlueCrystalGroups({ x: 0, z: playerMovement.startZ });
 
@@ -1852,7 +2206,11 @@ function getStoneInventoryImage(kind = 'stone') {
   previewRenderer.toneMapping = renderer.toneMapping;
   previewRenderer.toneMappingExposure = renderer.toneMappingExposure;
   const previewScene = new THREE.Scene();
-  const previewRock = (kind === 'blue-crystal' ? blueCrystalGroups[0].members[0] : kind === 'crystal' ? crystals[0] : rocks[2]).clone();
+  const sources = {
+    copper: copperMines.preview, salt: iceCrystals.preview, 'blue-crystal': blueCrystalGroups[0].members[0],
+    crystal: crystals[0], stone: rocks[2],
+  };
+  const previewRock = sources[kind].clone();
   previewRock.visible = true;
   previewRock.position.set(0, 0, 0);
   const bounds = new THREE.Box3().setFromObject(previewRock);
@@ -1897,6 +2255,14 @@ const blueCrystalDebrisMaterials = [0x168ee0, 0x63d6ff, 0x2466c4].map(color => {
   material.emissive.setHex(0x0b438a);
   return material;
 });
+const iceCrystalDebrisMaterials = [0xbcebf1, 0x78c8d5, 0xe3f8f9].map(color =>
+  new THREE.MeshStandardMaterial({ color, roughness: 0.46, flatShading: true }));
+
+function getCrystalDebris(rock) {
+  if (rock?.userData.iceId) return iceCrystalDebrisMaterials;
+  if (rock?.userData.isBlueCrystal) return blueCrystalDebrisMaterials;
+  return rock?.userData.isCrystal ? crystalDebrisMaterials : null;
+}
 
 for (let i = 0; i < 512; i += 1) {
   const fragment = new THREE.Mesh(stoneFragmentGeometries[i % stoneFragmentGeometries.length],stoneFragmentMaterials[i % stoneFragmentMaterials.length]);
@@ -1934,36 +2300,72 @@ const rockImpactNormal = new THREE.Vector3();
 const rockImpactNormalMatrix = new THREE.Matrix3();
 const impactFlightDirection = new THREE.Vector3();
 const shotPreviousPosition = new THREE.Vector3();
+// This collider stays independent of the avatar's visibility in either camera.
+const playerLaserCollider = new THREE.Mesh(new THREE.CapsuleGeometry(0.54, 1.34, 5, 12),
+  new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
 
-function findWeaponSurfaceHit(origin, direction, distance) {
+function findWeaponSurfaceHit(origin, direction, distance, ignore = null, shooter = null) {
   rockImpactRay.set(origin, direction);
   rockImpactRay.far = distance;
-  for (const rock of rocks) rock.updateWorldMatrix(true, true);
-  for (const tile of terrainTiles) tile.updateWorldMatrix(true, false);
+  const targets = miningTargets();
+  for (const rock of targets) rock.updateWorldMatrix(true, true);
+  const activeTerrain = terrainTiles.filter(tile => tile.visible);
+  for (const tile of activeTerrain) tile.updateWorldMatrix(true, false);
   sandworm.object.updateWorldMatrix(true, true);
   planetaryBase.group.updateWorldMatrix(true, true);
   const wormTargets = sandworm.getLaserTargets();
-  const hit = rockImpactRay.intersectObjects([...rocks.filter(rock => rock.visible), ...terrainTiles, ...mountains, planetaryBase.group, abandonedBuilding.group, watchtower.group, ...(state.treasureExcavated?[spaceTreasure.body]:[]), ...wormTargets], true)[0];
+  const hit = rockImpactRay.intersectObjects([...targets.filter(rock => rock.visible), ...activeTerrain, ...mountains, ...buildingAndTruck.filter(object => object !== ignore), ...(state.treasureExcavated?[spaceTreasure.body]:[]), ...wormTargets], true)[0];
+  if (shooter && isSplitScreenActive()) {
+    const target = shooter === state ? partnerVitals : state;
+    const occupied = target === state ? truckRide || aboardSpacecraft : partnerVehicles?.mode;
+    if (!occupied && target.health > 0) {
+      const avatar = target === state ? ship : splitScreenPartner.avatar;
+      const seated = target === state ? seatedBench : partnerSeatedBench;
+      playerLaserCollider.position.copy(avatar.position).y += seated ? -0.15 : 0.2;
+      playerLaserCollider.updateMatrixWorld();
+      const [playerHit] = rockImpactRay.intersectObject(playerLaserCollider, false);
+      if (playerHit && (!hit || playerHit.distance < hit.distance)) {
+        playerHit.player = target;
+        return playerHit;
+      }
+    }
+  }
   if (!hit) return null;
   let ancestor = hit.object;
   while (ancestor && ancestor !== sandworm.object) ancestor = ancestor.parent;
   hit.worm = ancestor === sandworm.object;
   let rock = hit.object;
-  while (rock.parent && !rocks.includes(rock)) rock = rock.parent;
-  hit.rock = rocks.includes(rock) ? rock : null;
+  while (rock.parent && !targets.includes(rock)) rock = rock.parent;
+  hit.rock = targets.includes(rock) ? rock : null;
   rockImpactNormalMatrix.getNormalMatrix(hit.object.matrixWorld);
   rockImpactNormal.copy(hit.face.normal).applyMatrix3(rockImpactNormalMatrix).normalize();
   if (rockImpactNormal.dot(direction) > 0) rockImpactNormal.negate();
   return hit;
 }
 
-function emitRockImpact(hit) {
-  audio.play(terrainTiles.includes(hit.object) ? 'groundImpact' : 'impact', 1, hit.point);
+function applyPlayerLaserHit(hit, beam = false) {
+  const target = hit.player;
+  if (!target) return false;
+  if (beam && target.playerBeamCooldown > 0) return true;
+  if (beam) target.playerBeamCooldown = playerBeamInterval;
+  damageHealth(target, playerLaserDamage);
+  target.hurtFlash = 0.55;
+  (target === state ? audio : partnerAudio).play('hurt', 1, hit.point);
+  if (target.health === 0) {
+    if (target === state) gameOver('Du wurdest von Spieler 2 mit dem Laser getroffen.');
+    else beginPlayerDeath(1);
+  } else if (target === state) updateHud();
+  else updatePartnerHud();
+  return true;
+}
+
+function emitRockImpact(hit, effectsAudio = audio) {
+  effectsAudio.play(terrainTiles.includes(hit.object) ? 'groundImpact' : 'impact', 1, hit.point);
   for (let i = 0; i < 2; i += 1) {
     const chip = rockFragments[rockFragmentIndex];
     rockFragmentIndex = (rockFragmentIndex + 1) % rockFragments.length;
-    const isCrystal = hit.rock?.userData.isCrystal === true;
-    const crystalPalette = hit.rock?.userData.isBlueCrystal ? blueCrystalDebrisMaterials : crystalDebrisMaterials;
+    const crystalPalette = getCrystalDebris(hit.rock);
+    const isCrystal = Boolean(crystalPalette);
     chip.material = isCrystal ? crystalPalette[rockFragmentIndex % crystalPalette.length]
       : hit.rock ? stoneFragmentMaterials[hit.rock.userData.stoneMaterialIndex ?? 0] : chip.userData.stoneMaterial;
     chip.geometry = isCrystal ? crystalFragmentGeometry : chip.userData.stoneGeometry;
@@ -2022,87 +2424,15 @@ function updateImpactSparks(delta) {
   }
 }
 
-const clouds = [];
-// Soft density textures give the billows wispy edges instead of solid ellipsoids.
-function createCloudMaterial(seed) {
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = size;
-  const context = canvas.getContext('2d');
-  const pixels = context.createImageData(size, size);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const u = (x / (size - 1) - 0.5) * 2;
-      const v = (y / (size - 1) - 0.5) * 2;
-      const coarse = smoothNoise(u * 3.8 + seed, v * 3.8 + seed * 2);
-      const detail = smoothNoise(u * 12 + seed, v * 12 - seed);
-      const fine = smoothNoise(u * 29 - seed, v * 29 + seed);
-      const radius = Math.sqrt(u * u + v * v);
-      const density = 1 - THREE.MathUtils.smoothstep(radius + (coarse - 0.5) * 0.32, 0.38, 0.97);
-      const alpha = density * (0.66 + coarse * 0.22 + detail * 0.09 + fine * 0.03);
-      // Warm sunlit crowns and cooler, denser undersides.
-      const light = THREE.MathUtils.clamp(0.73 - v * 0.2 + (coarse - 0.5) * 0.18 + (detail - 0.5) * 0.055, 0, 1);
-      const index = (y * size + x) * 4;
-      pixels.data[index] = 172 + light * 79;
-      pixels.data[index + 1] = 185 + light * 67;
-      pixels.data[index + 2] = 194 + light * 59;
-      pixels.data[index + 3] = alpha * 255;
-    }
-  }
-  context.putImageData(pixels, 0, 0);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.SpriteMaterial({ map, transparent: true, opacity: 0.64, depthWrite: false, fog: true });
-}
-
-const cloudMaterials = [11, 37, 83].map(createCloudMaterial);
-
-function placeCloudAround(cloud, originX, originZ, range = 320) {
-  const angle = THREE.MathUtils.randFloat(0, Math.PI * 2);
-  const distance = THREE.MathUtils.randFloat(range * 0.25, range);
-  cloud.position.x = originX + Math.sin(angle) * distance;
-  cloud.position.y = THREE.MathUtils.randFloat(95, 125);
-  cloud.position.z = originZ + Math.cos(angle) * distance;
-}
-
-for (let i = 0; i < 56; i += 1) {
-  const cloud = new THREE.Group();
-  const width = THREE.MathUtils.randFloat(16, 31);
-  const depth = THREE.MathUtils.randFloat(4, 9);
-  const puffCount = THREE.MathUtils.randInt(9, 14);
-  for (let puff = 0; puff < puffCount; puff += 1) {
-    const t = puff / (puffCount - 1);
-    const crown = Math.sin(t * Math.PI);
-    const billow = new THREE.Sprite(cloudMaterials[(i + puff) % cloudMaterials.length]);
-    const size = THREE.MathUtils.randFloat(5, 8) * (0.65 + crown * 0.65);
-    billow.scale.set(size * THREE.MathUtils.randFloat(1.15, 1.65), size * THREE.MathUtils.randFloat(0.65, 1), 1);
-    billow.position.set(
-      (t - 0.5) * width + THREE.MathUtils.randFloatSpread(2),
-      crown * THREE.MathUtils.randFloat(1.8, 4) + THREE.MathUtils.randFloatSpread(0.8),
-      THREE.MathUtils.randFloatSpread(depth),
-    );
-    cloud.add(billow);
-  }
-  // Thin, broad wisps tie the billows into a continuous, flatter cloud base.
-  for (let wisp = 0; wisp < 3; wisp += 1) {
-    const base = new THREE.Sprite(cloudMaterials[(i + wisp) % cloudMaterials.length]);
-    base.scale.set(width * 0.7, 2.6, 1);
-    base.position.set((wisp - 1) * width * 0.22, -0.5, wisp - 1);
-    cloud.add(base);
-  }
-  cloud.scale.setScalar(THREE.MathUtils.randFloat(0.78, 1.18));
-  cloud.rotation.y = THREE.MathUtils.randFloat(-0.22, 0.22);
-  cloud.position.set(THREE.MathUtils.randFloatSpread(260), THREE.MathUtils.randFloat(95, 125), THREE.MathUtils.randFloatSpread(260));
-  cloud.userData = { speedFactor: THREE.MathUtils.randFloat(0.025, 0.055) };
-  clouds.push(cloud);
-  scene.add(cloud);
-}
-
 const grassTufts = [];
+const grassPlacement = { height: 0.015, spawnRange: 100, minimumDistance: 3, streamRange: 132, fadeStart: 76, fadeEnd: 127 };
+const partnerGrass = new THREE.Group();
+partnerGrass.visible = false;
+world.add(partnerGrass);
 const grassWindTime = { value: 0 };
-const naturalGrassMaterial = new THREE.MeshStandardMaterial({
+const naturalGrassMaterial = surfaceFinish(new THREE.MeshStandardMaterial({
   vertexColors: true, roughness: 0.94, metalness: 0, side: THREE.DoubleSide,
-});
+}), 'organic');
 // Use the same wind deformation for visible blades and their shadow silhouettes.
 function applyGrassWind(shader) {
   shader.uniforms.grassWindTime = grassWindTime;
@@ -2193,7 +2523,7 @@ for (let i = 0; i < 660; i += 1) {
   const tuft = new THREE.Mesh(geometry, naturalGrassMaterial);
   const x = THREE.MathUtils.randFloatSpread(150);
   const z = THREE.MathUtils.randFloatSpread(190);
-  tuft.position.set(x, terrainHeight(x, z) + 0.015, z);
+  tuft.position.set(x, terrainHeight(x, z) + grassPlacement.height, z);
   tuft.rotation.y = Math.random() * Math.PI * 2;
   tuft.castShadow = true;
   // Folded, wind-deformed ribbons otherwise shadow themselves with unstable
@@ -2204,44 +2534,52 @@ for (let i = 0; i < 660; i += 1) {
   world.add(tuft);
 }
 
+const alienWildlife = createAlienWildlife(scene, terrainHeight, {
+  origin: spacecraft.exit,
+  obstacles: [...wormBuildingBounds, new THREE.Box3().setFromObject(spacecraft.group)],
+  habitat: (x, z, radius) => iceCoverageAt(x, z) < ICE_BIOME_COVERAGE
+    && iceCoverageAt(x - radius, z) < ICE_BIOME_COVERAGE
+    && iceCoverageAt(x + radius, z) < ICE_BIOME_COVERAGE
+    && iceCoverageAt(x, z - radius) < ICE_BIOME_COVERAGE
+    && iceCoverageAt(x, z + radius) < ICE_BIOME_COVERAGE,
+  blocked: (x, z, radius) => rocks.some(rock => rock.visible
+    && Math.hypot(x - rock.position.x, z - rock.position.z) < (rock.userData.hitRadius || 1.2) + radius),
+  getShelters: () => [
+    ...buildings.map(building => ({
+      source: building, bounds: new THREE.Box3().setFromObject(building),
+    })),
+    ...rocks.filter(rock => rock.visible && !rock.userData.isCrystal && !rock.userData.isBlueCrystal
+      && rock.userData.hitRadius > 1.7).map(rock => ({ source: rock, bounds: new THREE.Box3().setFromObject(rock) })),
+  ],
+});
+const iceLobsters = createIceLobsters(scene, terrainHeight,
+  (x, z) => iceCoverageAt(x, z) >= ICE_BIOME_COVERAGE,
+  (x, z) => [...rocks, ...partnerRocks, ...iceCrystals.deposits()].some(rock =>
+    rock.visible && Math.hypot(x - rock.position.x, z - rock.position.z) < (rock.userData.hitRadius || 1) + 0.88));
+const wildlifeMouth = new THREE.Vector3();
+function feedSandworm() {
+  sandworm.getMouthPosition(wildlifeMouth);
+  for (const prey of alienWildlife.getPreyTargets()) {
+    if (sandworm.canSwallow(prey.position, prey.radius)) alienWildlife.consume(prey.id, wildlifeMouth);
+  }
+}
+
 const suitFabric = createSuitFabric(renderer);
-const equipment = createEquipmentMaterials(renderer);
+const equipment = createEquipmentMaterials();
 materials.ship = suitFabric.shell;
 materials.suitTrim = suitFabric.panel;
 materials.suitPanel = suitFabric.panel;
 materials.suitShadow = suitFabric.reinforcement;
 
-const helmetShellMaterial = new THREE.MeshPhysicalMaterial({
+const helmetShellMaterial = surfaceFinish(new THREE.MeshPhysicalMaterial({
   color: 0xdedfd5, roughness: 0.42, metalness: 0.04,
-  bumpMap: equipment.shell.bumpMap, bumpScale: 0.00012,
   clearcoat: 0.28, clearcoatRoughness: 0.34,
-});
-const visorCanvas = document.createElement('canvas');
-visorCanvas.width = 512;
-visorCanvas.height = 256;
-const visorContext = visorCanvas.getContext('2d');
-const visorSky = visorContext.createLinearGradient(0, 0, 0, 256);
-visorSky.addColorStop(0, '#20364c');
-visorSky.addColorStop(0.44, '#b9cfdb');
-visorSky.addColorStop(0.5, '#e3c7a2');
-visorSky.addColorStop(0.54, '#82533a');
-visorSky.addColorStop(1, '#261c17');
-visorContext.fillStyle = visorSky;
-visorContext.fillRect(0, 0, 512, 256);
-const reflection = visorContext.createRadialGradient(160, 76, 2, 160, 76, 55);
-reflection.addColorStop(0, '#fff5d5');
-reflection.addColorStop(0.1, '#fff0bc');
-reflection.addColorStop(1, 'rgba(255,240,188,0)');
-visorContext.fillStyle = reflection;
-visorContext.fillRect(0, 0, 512, 256);
-const visorEnvironment = new THREE.CanvasTexture(visorCanvas);
-visorEnvironment.colorSpace = THREE.SRGBColorSpace;
-visorEnvironment.mapping = THREE.EquirectangularReflectionMapping;
-const visorMaterial = new THREE.MeshPhysicalMaterial({
-  color: 0xd4a24d, metalness: 0.88, roughness: 0.16,
-  clearcoat: 1, clearcoatRoughness: 0.09,
-  envMap: visorEnvironment, envMapIntensity: 0.85,
-});
+}), 'coated');
+const visorMaterial = surfaceFinish(new THREE.MeshPhysicalMaterial({
+  color: 0x9a733c, metalness: 0.74, roughness: 0.29,
+  clearcoat: 0.6, clearcoatRoughness: 0.21,
+  envMap: desertEnvironment.texture, envMapIntensity: 0.54,
+}), 'glass');
 
 
 // Sample the same moving star field as the sky using the visor's reflected view.
@@ -2269,7 +2607,7 @@ visorMaterial.onBeforeCompile = (shader) => {
       vec3 direction = inverseTransformDirection(reflect(-normalize(vViewPosition), normal), viewMatrix);
       float h = direction.y;
       ${starField}
-      totalEmissiveRadiance += starColor * stars * 3.5 * (1.0 - stormStrength);
+      totalEmissiveRadiance += starColor * stars * 1.8 * (1.0 - stormStrength);
     }
   `);
 };
@@ -2283,7 +2621,7 @@ ship.rotation.y = state.faceYaw;
 
 const torso = new THREE.Mesh(createClothCapsule(0.36, 0.45, 1, { lower: 0.88, upper: 1.02 }), materials.ship);
 torso.position.set(0, 0.55, 0);
-torso.scale.set(0.94, 0.9, 0.68);
+torso.scale.set(0.99, 0.91, 0.71);
 torso.castShadow = true;
 ship.add(torso);
 
@@ -2294,12 +2632,14 @@ waistSeal.scale.set(1.18, 0.84, 1);
 waistSeal.castShadow = true;
 ship.add(waistSeal);
 
+const hipPacks = [];
 for (const side of [-1, 1]) {
   const hipPack = createPaddedPanel(0.16, 0.22, 0.12, suitFabric);
   hipPack.position.set(side * 0.38, -0.24, 0.05);
   hipPack.rotation.set(0.06, side * -0.22, side * -0.06);
   hipPack.castShadow = true;
   ship.add(hipPack);
+  hipPacks.push(hipPack);
 
   const hipPackLatch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.025, 0.018), materials.metalTrim);
   hipPackLatch.position.set(side * 0.38, -0.17, 0.12);
@@ -2308,8 +2648,8 @@ for (const side of [-1, 1]) {
   ship.add(hipPackLatch);
 }
 
-const upperTorsoPanel = createPaddedPanel(0.62, 0.32, 0.045, suitFabric);
-upperTorsoPanel.position.set(0, 0.5, 0.285);
+const upperTorsoPanel = createPaddedPanel(0.54, 0.30, 0.038, suitFabric);
+upperTorsoPanel.position.set(0, 0.52, 0.265);
 upperTorsoPanel.scale.set(1, 1, 0.72);
 upperTorsoPanel.castShadow = true;
 ship.add(upperTorsoPanel);
@@ -2323,32 +2663,46 @@ const { root: chestPanel, flashlight: chestFlashlight, lensMaterial: flashlightL
 chestPanel.position.set(0, 0.3, 0.345);
 ship.add(chestPanel);
 // Keep the light outside the body so it also works with the hidden first-person suit.
-const chestFlashlightBeam = new THREE.SpotLight(0xffedcc, 0, 65, Math.PI / 7, 0.65, 2);
-scene.add(chestFlashlightBeam, chestFlashlightBeam.target);
-// Soft spill from the chest lamp lights the nearby weapon as well as the ground.
-const chestFlashlightSpill = new THREE.PointLight(0xffedcc, 0, 2.5, 2);
-scene.add(chestFlashlightSpill);
+function createExplorerLight() {
+  const beam = new THREE.SpotLight(0xffedcc, 0, 65, Math.PI / 7, 0.65, 2);
+  beam.shadow.mapSize.set(1024, 1024);
+  beam.shadow.bias = -0.00005;
+  beam.shadow.normalBias = 0.01;
+  beam.shadow.intensity = 0.96;
+  installFlashlightShadows(beam, 0.04);
+  const spill = new THREE.PointLight(0xffedcc, 0, 2.5, 2);
+  scene.add(beam, beam.target, spill);
+  return { beam, spill };
+}
+const primaryLight = createExplorerLight();
+const chestFlashlightBeam = primaryLight.beam;
 const flashlightForward = new THREE.Vector3();
+
+function updateExplorerLight({ beam, spill }, lamp, lens, yaw, brightness) {
+  beam.intensity = brightness * 500;
+  beam.castShadow = brightness > 0;
+  spill.intensity = brightness * 2.5;
+  lens.emissiveIntensity = brightness * 2.5;
+  if (brightness === 0) return;
+  lamp.localToWorld(beam.position.set(0, 0, 0.09));
+  flashlightForward.set(Math.sin(yaw), 0, Math.cos(yaw));
+  const target = beam.target.position.copy(beam.position).addScaledVector(flashlightForward, 24);
+  // Aim relative to the lamp so the beam rises with the explorer in flight.
+  target.y -= 1.2;
+  spill.position.copy(beam.position);
+  beam.target.updateMatrixWorld();
+}
 
 function updateChestFlashlight() {
   const darkness = skyDome.material.uniforms.nightStrength.value;
   const brightness = state.running ? THREE.MathUtils.smoothstep(darkness, 0.1, 0.7) : 0;
-  chestFlashlightBeam.intensity = brightness * 500;
-  chestFlashlightSpill.intensity = brightness * 2.5;
-  flashlightLensMaterial.emissiveIntensity = brightness * 2.5;
-  if (brightness === 0) return;
-  chestFlashlight.updateWorldMatrix(true, false);
-  chestFlashlight.localToWorld(chestFlashlightBeam.position.set(0, 0, 0.09));
-  flashlightForward.set(Math.sin(state.faceYaw), 0, Math.cos(state.faceYaw));
-  chestFlashlightBeam.target.position.copy(chestFlashlightBeam.position).addScaledVector(flashlightForward, 24);
-  const target = chestFlashlightBeam.target.position;
-  // Aim relative to the lamp so the beam rises with the explorer in flight.
-  target.y = chestFlashlightBeam.position.y - 1.2;
-  if (state.firstPerson) {
-    chestFlashlightBeam.position.addScaledVector(flashlightForward, -2.0);
+  updateExplorerLight(primaryLight, chestFlashlight, flashlightLensMaterial, state.faceYaw,
+    isInsideBaseBuilding() ? 0 : brightness);
+  if (partnerLight) {
+    const { position, rotation } = splitScreenPartner.avatar;
+    const active = isSplitScreenActive() && !partnerVehicles?.mode && !isInsideBaseBuilding(position);
+    updateExplorerLight(partnerLight, partnerFlashlight, partnerLensMaterial, rotation.y, active ? brightness : 0);
   }
-  chestFlashlightSpill.position.copy(chestFlashlightBeam.position);
-  chestFlashlightBeam.target.updateMatrixWorld();
 }
 
 // Tailored side seams sit on the moving torso; doubled stitches catch the light.
@@ -2416,92 +2770,16 @@ lowerNeckSeal.rotation.x = Math.PI / 2;
 lowerNeckSeal.castShadow = true;
 ship.add(lowerNeckSeal);
 
-const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.46, 48, 32), helmetShellMaterial);
-helmet.position.set(0, 1.22, 0.045);
-helmet.scale.set(0.96, 1.04, 1.0);
-helmet.castShadow = true;
-ship.add(helmet);
-
-const helmetBand = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.028, 10, 44), materials.metalTrim);
-helmetBand.position.set(0, 1.24, 0.05);
-helmetBand.rotation.x = Math.PI / 2;
-helmetBand.scale.set(1.08, 0.96, 1);
-helmetBand.castShadow = true;
-ship.add(helmetBand);
-
-const helmetCrownBand = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.012, 8, 44), materials.suitShadow);
-helmetCrownBand.position.set(0, 1.4, 0.025);
-helmetCrownBand.rotation.x = Math.PI / 2;
-helmetCrownBand.scale.set(1.0, 0.88, 1);
-helmetCrownBand.castShadow = true;
-ship.add(helmetCrownBand);
-
-const visor = new THREE.Mesh(new THREE.SphereGeometry(0.305, 56, 28, 0, Math.PI, 0, Math.PI), visorMaterial);
-visor.position.set(0, 1.24, 0.375);
-visor.scale.set(1.13, 0.9, 0.82);
-visor.castShadow = false;
-ship.add(visor);
-
-const visorSeal = new THREE.Mesh(new THREE.TorusGeometry(0.322, 0.025, 10, 56), materials.rubber);
-visorSeal.position.set(0, 1.24, 0.378);
-visorSeal.scale.set(1.13, 0.9, 1);
-visorSeal.castShadow = true;
-ship.add(visorSeal);
-
-const visorGlow = new THREE.Mesh(new THREE.TorusGeometry(0.282, 0.012, 8, 48), materials.helmetGlass);
-visorGlow.position.set(0, 1.24, 0.405);
-visorGlow.scale.set(1.13, 0.9, 1);
-visorGlow.castShadow = false;
-ship.add(visorGlow);
-
-const visorReflection = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.022, 0.012), materials.helmetGlass);
-visorReflection.position.set(-0.09, 1.37, 0.665);
-visorReflection.rotation.z = -0.22;
-
-
-const visorLowerReflection = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.016, 0.012), materials.helmetGlass);
-visorLowerReflection.position.set(0.12, 1.13, 0.658);
-visorLowerReflection.rotation.z = -0.14;
-
-
-const chinVent = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.045, 0.035), materials.rubber);
-chinVent.position.set(0, 1.0, 0.43);
-chinVent.castShadow = true;
-ship.add(chinVent);
-
-const helmetAnimatedParts = [helmet, helmetBand, helmetCrownBand, visor, visorSeal, visorGlow, chinVent];
-
-for (const side of [-1, 1]) {
-  const cheekGuard = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 0.035), materials.suitPanel);
-  cheekGuard.position.set(side * 0.24, 1.12, 0.39);
-  cheekGuard.rotation.set(0.1, side * 0.28, side * 0.08);
-  cheekGuard.castShadow = true;
-  ship.add(cheekGuard);
-  helmetAnimatedParts.push(cheekGuard);
-}
-
-for (const side of [-1, 1]) {
-  const helmetLatch = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.035, 16), materials.metalTrim);
-  helmetLatch.position.set(side * 0.43, 1.2, 0.18);
-  helmetLatch.rotation.z = Math.PI / 2;
-  helmetLatch.castShadow = true;
-  ship.add(helmetLatch);
-  helmetAnimatedParts.push(helmetLatch);
-
-  const sideSensor = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.055), materials.darkSuit);
-  sideSensor.position.set(side * 0.36, 1.42, 0.08);
-  sideSensor.rotation.y = side * 0.36;
-  sideSensor.castShadow = true;
-  ship.add(sideSensor);
-  helmetAnimatedParts.push(sideSensor);
-}
+const { root: helmetAssembly, helmet, visor } = createAstronautHelmet(equipment, helmetShellMaterial, visorMaterial);
+helmetAssembly.position.set(0, 1.28, 0.032);
+ship.add(helmetAssembly);
 
 const backpackRig = new THREE.Group();
 backpackRig.position.copy(torso.position);
 ship.add(backpackRig);
 
 const { root: backpack, nozzles: jetpackNozzles } = createLifeSupportPack(equipment);
-backpack.position.set(0, 0.3, -0.4);
+backpack.position.set(0, 0.08, -0.385);
 backpackRig.add(backpack);
 
 const jetpackFlames = new THREE.Group();
@@ -2509,89 +2787,40 @@ const jetpackExhaustPoint = new THREE.Vector3();
 const jetpackExhaustDirection = new THREE.Vector3();
 const jetpackRearAxis = new THREE.Vector3(0, 0, -1);
 const jetpackTargetRotation = new THREE.Quaternion();
-function createExhaustMaterial(core, side) {
-  return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending, toneMapped: false,
-    uniforms: { time: { value: 0 }, burn: { value: 0 }, core: { value: core ? 1 : 0 }, seed: { value: side * 3.7 } },
-    vertexShader: `
-      varying vec2 vUv;
-      varying vec3 vNormal;
-      varying vec3 vView;
-      uniform float time;
-      uniform float seed;
-      void main() {
-        vUv = uv;
-        vec3 p = position;
-        float travel = uv.y;
-        float turbulence = sin(travel * 23.0 - time * 19.0 + seed)
-          * sin(uv.x * 18.8496 + time * 7.0) * travel;
-        p.xy *= 1.0 + turbulence * 0.13;
-        p.x += sin(travel * 14.0 - time * 16.0 + seed) * travel * travel * 0.009;
-        vec4 viewPosition = modelViewMatrix * vec4(p, 1.0);
-        vNormal = normalize(normalMatrix * normal);
-        vView = -viewPosition.xyz;
-        gl_Position = projectionMatrix * viewPosition;
-      }
-    `,
-    fragmentShader: `
-      varying vec2 vUv;
-      varying vec3 vNormal;
-      varying vec3 vView;
-      uniform float time;
-      uniform float burn;
-      uniform float core;
-      uniform float seed;
-      void main() {
-        float t = vUv.y;
-        float edge = pow(abs(dot(normalize(vNormal), normalize(vView))), 0.7);
-        float turbulence = 0.82 + 0.12 * sin(t * 47.0 - time * 31.0 + seed)
-          + 0.06 * sin(vUv.x * 31.0 + t * 81.0 - time * 23.0);
-        float diamonds = pow(0.5 + 0.5 * cos(t * 38.0 - 0.4), 6.0) * exp(-t * 3.0);
-        vec3 color = mix(vec3(0.3, 0.6, 1.0), vec3(1.0, 0.38, 0.08), smoothstep(0.16, 0.8, t));
-        color = mix(color, vec3(0.85, 0.94, 1.0), core * (1.0 - smoothstep(0.0, 0.8, t)));
-        float fade = (1.0 - smoothstep(0.25, 1.0, t)) * smoothstep(0.0, 0.035, t);
-        float alpha = burn * fade * edge * turbulence * mix(0.55, 0.85, core);
-        gl_FragColor = vec4(color * (1.2 + core + diamonds * 0.7), alpha);
-      }
-    `,
-  });
-}
-const jetpackFlameGeometry = new THREE.CylinderGeometry(0.006, 0.06, 1.3, 24, 24, true);
-jetpackFlameGeometry.rotateX(-Math.PI / 2);
-jetpackFlameGeometry.translate(0, 0, -0.65);
-const jetpackCoreGeometry = new THREE.CylinderGeometry(0.002, 0.033, 0.7, 20, 16, true);
-jetpackCoreGeometry.rotateX(-Math.PI / 2);
-jetpackCoreGeometry.translate(0, 0, -0.35);
-
 for (const side of [-1, 1]) {
-  const x = side * 0.36;
   const flame = new THREE.Group();
-  const outer = new THREE.Mesh(jetpackFlameGeometry, createExhaustMaterial(false, side));
-  const core = new THREE.Mesh(jetpackCoreGeometry, createExhaustMaterial(true, side));
-  flame.position.set(x, 0.08, -0.66);
-  const glow = new THREE.PointLight(0x82baff, 0, 2.5, 2);
-  glow.position.z = -0.12;
-  flame.add(glow);
-  flame.userData = { outer, core, side, glow };
+  const exhaust = createJetpackExhaust(side);
+  const glow = new THREE.PointLight(0x9fbdff, 0, 1.4, 2);
+  glow.position.z = -0.20;
+  flame.userData = { exhaust, side, glow };
   flame.visible = false;
-  flame.add(outer, core);
+  flame.add(exhaust, glow);
   jetpackFlames.add(flame);
 }
 backpackRig.add(jetpackFlames);
 
-// Preserve the resting positions while moving every component around one pivot.
-for (const part of backpackRig.children) {
-  part.position.multiply(new THREE.Vector3(0.87, 0.8, 0.9));
-  part.position.y += 0.4;
-  part.scale.multiply(new THREE.Vector3(0.87, 0.8, 0.9));
-  part.position.sub(backpackRig.position);
-}
 
 const laserBeamGeometry = new THREE.CylinderGeometry(0.031185, 0.054054, laserRange, 32, 1, false);
 laserBeamGeometry.rotateX(Math.PI / 2);
 let handLaser = null;
 const laserBaseRotation = new THREE.Euler(0.14, -0.06, -0.1);
+const laserGripPosition = new THREE.Vector3(0.045,-0.065,0);
+const laserHolster = new THREE.Group();
+laserHolster.name = 'jetpack-laser-holster';
+laserHolster.position.set(-0.34, 0.17, -0.145);
+laserHolster.rotation.x = Math.PI / 2;
+backpack.add(laserHolster);
+for (const y of [0.17, -0.04]) {
+  const bracket = new THREE.Mesh(new RoundedBoxGeometry(0.105, 0.045, 0.078, 2, 0.008), equipment.darkMetal);
+  bracket.position.set(-0.277, y, -0.112);
+  backpack.add(bracket);
+  const catchPlate = new THREE.Mesh(new RoundedBoxGeometry(0.042, 0.068, 0.085, 2, 0.009), equipment.rubber);
+  catchPlate.position.set(-0.326, y, -0.145);
+  backpack.add(catchPlate);
+}
+function shouldStowLaser() {
+  return state.running && (truckRide !== null || (!aboardSpacecraft && state.sprinting && state.depthVelocity > 0.12));
+}
 const laserShotCoreGeometry = new THREE.SphereGeometry(0.075, 20, 14);
 const laserShotTrailGeometry = new THREE.CylinderGeometry(0.06, 0.001, 1.2, 20, 1, true);
 laserShotTrailGeometry.rotateX(Math.PI / 2);
@@ -2610,13 +2839,19 @@ laserAimRay.far = laserRange;
 const laserAimScreen = new THREE.Vector2();
 const laserAimTarget = new THREE.Vector3();
 const laserAimLocal = new THREE.Vector3();
-const laserRestQuaternion = new THREE.Quaternion();
-const laserRestEuler = new THREE.Euler();
+const laserAimParentInverse = new THREE.Matrix4();
+const laserAimParentTarget = new THREE.Vector3();
+const laserAimParentMuzzle = new THREE.Vector3();
+const laserAimParentForward = new THREE.Vector3();
+const laserAimDirection = new THREE.Vector3();
+const laserAimCorrection = new THREE.Quaternion();
 const rockHitOffset = new THREE.Vector3();
 const rockFragmentVelocity = new THREE.Vector3();
 let rockFragmentIndex = 0;
 
-for (let i = 0; i < Math.ceil(laserRange / laserShotSpeed / laserShotInterval) + 2; i += 1) {
+const shotsPerPlayer = Math.ceil(laserRange / laserShotSpeed / toolCooldownDuration)
+  + 2 * Math.ceil(laserRange / spacecraftShotSpeed / spacecraftShotInterval) + 2;
+for (let i = 0; i < 2 * shotsPerPlayer; i += 1) {
   const shot = new THREE.Group();
   const core = new THREE.Mesh(laserShotCoreGeometry, materials.laserShotCore.clone());
   const trail = new THREE.Mesh(laserShotTrailGeometry, materials.laserShot.clone());
@@ -2654,7 +2889,7 @@ const limbRig = [];
 for (const side of [-1, 1]) {
   const shoulder = new THREE.Mesh(createClothCapsule(0.14, 0, side), materials.suitTrim);
   shoulder.position.set(side * 0.38, 0.84, 0.02);
-  shoulder.scale.set(1, 0.9, 1);
+  shoulder.scale.set(0.96, 0.87, 1.10);
   shoulder.castShadow = true;
   ship.add(shoulder);
 
@@ -2664,7 +2899,7 @@ for (const side of [-1, 1]) {
   shoulderRing.castShadow = true;
   ship.add(shoulderRing);
 
-  const upperArm = new THREE.Mesh(createClothCapsule(0.105, 0.19, side * 2, { lower: 0.92, upper: 1.04 }), materials.ship);
+  const upperArm = new THREE.Mesh(createClothCapsule(0.104, 0.19, side * 2, { lower: 0.87, upper: 1.10 }), materials.ship);
   upperArm.position.set(side * 0.42, 0.655, 0.02);
   upperArm.rotation.z = side * 0.35;
   upperArm.castShadow = true;
@@ -2702,10 +2937,16 @@ for (const side of [-1, 1]) {
   // A flattened palm and individually curled fingers replace the round mitten.
   const palmGeometry = new THREE.SphereGeometry(0.105, 24, 18);
   palmGeometry.scale(0.87, 0.91, 0.64);
+  palmGeometry.rotateY(-side*Math.PI/2);
   const glove = new THREE.Mesh(palmGeometry, equipment.rubber);
+  glove.name=side<0?'astronaut-hand-right':'astronaut-hand-left';
   glove.position.set(side * 0.49, 0.08, 0.14);
   glove.castShadow = glove.receiveShadow = true;
   ship.add(glove);
+  // Turn the visible hand at the wrist, keeping the arm animation and weapon mount stable.
+  const handShape=new THREE.Group();
+  handShape.rotation.y=-side*Math.PI/2;
+  glove.add(handShape);
   const fingerLengths = [0.105, 0.12, 0.112, 0.085];
   const fingerRig = [];
   for (let finger = 0; finger < 4; finger++) {
@@ -2716,7 +2957,7 @@ for (const side of [-1, 1]) {
       new THREE.Vector3(x, -0.045 - length * 0.82, 0.052),
       new THREE.Vector3(x, -0.045 - length * 0.94, 0.075)];
     const pivots = [];
-    let parent = glove;
+    let parent = handShape;
     for (let segment = 0; segment < 3; segment++) {
       const start = joints[segment], end = joints[segment + 1];
       const pivot = new THREE.Group();
@@ -2737,23 +2978,22 @@ for (const side of [-1, 1]) {
     const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 8), suitFabric.reinforcement);
     knuckle.scale.set(1, 0.8, 0.45);
     knuckle.position.set(x, -0.04, -0.054);
-    glove.add(knuckle);
+    handShape.add(knuckle);
   }
   const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.022, 0.065, 6, 12), equipment.rubber);
-  thumb.position.set(side * 0.075, -0.025, 0.045);
+  thumb.position.set(side * 0.087, -0.025, 0.021);
   thumb.rotation.set(-0.5, 0, side * -0.55);
   thumb.castShadow = true;
-  glove.add(thumb);
+  handShape.add(thumb);
 
   if (side < 0) {
     const laserGroup = new THREE.Group();
-    laserGroup.position.set(-0.035, -0.02, 0.17);
     laserGroup.rotation.copy(laserBaseRotation);
     glove.add(laserGroup);
 
     const gunMetal = new THREE.MeshStandardMaterial({ color: 0x59636d, roughness: 0.38, metalness: 0.72 });
     const gunGreen = new THREE.MeshStandardMaterial({ color: 0x527342, roughness: 0.6, metalness: 0.28 });
-    const gripRubber = new THREE.MeshStandardMaterial({ color: 0x242930, roughness: 0.92, metalness: 0.04 });
+    const gripRubber = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x242930, roughness: 0.92, metalness: 0.04 }), 'rubber');
     const barrelMetal = new THREE.MeshStandardMaterial({ color: 0x303a43, roughness: 0.3, metalness: 0.8 });
     function gunBox(width, height, depth, x, y, z, material, bevel = 0.006) {
       const mesh = new THREE.Mesh(new RoundedBoxGeometry(width, height, depth, 2, bevel), material);
@@ -2774,6 +3014,7 @@ for (const side of [-1, 1]) {
 
     const grip = gunBox(0.072, 0.17, 0.085, 0, -0.075, -0.005, gripRubber, 0.012);
     grip.rotation.x = -0.32;
+    laserGroup.position.copy(laserGripPosition).sub(grip.position.clone().applyEuler(laserBaseRotation));
     gunBox(0.085, 0.022, 0.095, 0, -0.15, -0.028, barrelMetal);
     // Beveled receiver, separate slide and rear end cap catch the sunlight.
     gunBox(0.13, 0.092, 0.3, 0, 0.015, 0.095, gunGreen, 0.014);
@@ -2873,11 +3114,14 @@ for (const side of [-1, 1]) {
     laserGroup.add(beam);
 
     handLaser = {
-      group: laserGroup, beam, muzzleFlash, emitter, beamTime,
+      group: laserGroup, grip, beam, muzzleFlash, emitter, beamTime,
       parent: glove,
       restingPosition: laserGroup.position.clone(),
       raiseAmount: 0,
-      visibleUntil: 0,
+      aimHeld: false,
+      aimFirstPerson: false,
+      heldAimRotation: new THREE.Quaternion(),
+      stowed: false,
     };
   }
 
@@ -2898,7 +3142,7 @@ for (const side of [-1, 1]) {
   upperLeg.castShadow = true;
   ship.add(upperLeg);
 
-  const leg = new THREE.Mesh(createClothCapsule(0.11, 0.3, side * 5, { lower: 0.83, upper: 1.06 }), materials.ship);
+  const leg = new THREE.Mesh(createClothCapsule(0.11, 0.3, side * 5, { lower: 0.78, upper: 1.11 }), materials.ship);
   leg.position.set(side * 0.19, -0.76, 0.03);
   leg.rotation.z = side * -0.09;
   leg.castShadow = true;
@@ -2934,9 +3178,11 @@ for (const side of [-1, 1]) {
   const { boot, sole: bootSole } = createAstronautBoot(side, equipment, suitFabric);
   boot.position.set(side * 0.2, -1.08, 0.12);
   boot.rotation.z = side * -0.04;
+  boot.scale.set(0.94, 1, 0.96);
   ship.add(boot);
   bootSole.position.set(side * 0.2, -1.17, 0.14);
   bootSole.rotation.z = side * -0.04;
+  bootSole.scale.copy(boot.scale);
   ship.add(bootSole);
 
   limbRig.push({
@@ -2944,10 +3190,12 @@ for (const side of [-1, 1]) {
     shoulder,
     shoulderRing,
     upperArm,
+    elbowPad,
     forearm,
     elbow,
     wristRing,
     glove,
+    handShape,
     fingers: fingerRig,
     thumb,
     thumbRestPosition: thumb.position.clone(),
@@ -3011,38 +3259,8 @@ for (const rig of limbRig) {
   rig.glove.add(wristCuff);
   const knucklePad = new THREE.Mesh(new RoundedBoxGeometry(0.14, 0.06, 0.02, 2, 0.012), materials.suitTrim);
   knucklePad.position.set(0, 0.015, -0.064);
-  rig.glove.add(knucklePad);
+  rig.handShape.add(knucklePad);
 }
-for (const side of [-1, 1]) {
-  const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.067, 0.067, 0.025, 24), materials.metalTrim);
-  hinge.rotation.z = Math.PI / 2;
-  hinge.position.set(side * 0.438, 1.23, 0.13);
-  ship.add(hinge);
-  helmetAnimatedParts.push(hinge);
-  for (let vent = 0; vent < 4; vent += 1) {
-    const slit = new THREE.Mesh(new RoundedBoxGeometry(0.045, 0.009, 0.012, 1, 0.003), materials.rubber);
-    slit.position.set(side * 0.27, 1.03 + vent * 0.023, 0.34);
-    slit.rotation.y = side * 0.35;
-    ship.add(slit);
-    helmetAnimatedParts.push(slit);
-  }
-}
-
-const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.46, 8), materials.rubber);
-antenna.position.set(0.24, 1.64, -0.02);
-antenna.rotation.z = -0.45;
-ship.add(antenna);
-
-const antennaTip = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), materials.wing);
-antennaTip.position.set(0.39, 1.82, -0.02);
-ship.add(antennaTip);
-
-for (const part of [...helmetAnimatedParts, antenna, antennaTip]) {
-  part.position.sub(new THREE.Vector3(0, 0.86, 0)).multiplyScalar(0.68);
-  part.position.y += 1.08;
-  part.scale.multiplyScalar(0.68);
-}
-
 // A seated pose lowers the complete upper body onto the bench together.
 const upperBody = new THREE.Group();
 const limbParts = new Set(limbRig.flatMap(rig => [rig.shoulder, rig.shoulderRing,
@@ -3066,21 +3284,25 @@ for (const part of [...upperBody.children]) {
 upperBody.add(chestRig);
 const headRig = new THREE.Group();
 headRig.position.set(0, 1.08 - chestRestPosition.y, 0);
-for (const part of [...helmetAnimatedParts, antenna, antennaTip]) {
-  part.position.sub(headRig.position);
-  headRig.add(part);
-}
+helmetAssembly.position.sub(headRig.position);
+headRig.add(helmetAssembly);
 chestRig.add(headRig);
-let astronautMotionTime = 0;
-let astronautFlightBlend = 0;
-const astronautFlightDirection = new THREE.Vector2();
-let astronautPreviousYaw = state.faceYaw;
-const astronautFlightPose = { tuck: 0, trail: 0, armSpread: 0, landing: 0, thrust: 0 };
-const astronautGroundDirection = new THREE.Vector2(1, 0);
-let astronautPreviousForward = 0;
-let astronautAccelerationLean = 0;
-let astronautPreviousFlight = 0;
-let astronautLandingCompression = 0;
+function createAstronautMotion() {
+  return {
+    motionTime: 0,
+    flightBlend: 0,
+    flightDirection: new THREE.Vector2(),
+    previousYaw: state.faceYaw,
+    flightPose: { tuck: 0, trail: 0, armSpread: 0, landing: 0, thrust: 0 },
+    groundDirection: new THREE.Vector2(1, 0),
+    previousForward: 0,
+    accelerationLean: 0,
+    previousFlight: 0,
+    landingCompression: 0,
+    landingVelocity: 0,
+  };
+}
+const astronautMotion = createAstronautMotion();
 
 const bodyRig = {
   torso: {
@@ -3093,21 +3315,76 @@ const bodyRig = {
     position: waistSeal.position.clone(),
     rotation: waistSeal.rotation.clone(),
   },
-  headParts: [...helmetAnimatedParts, antenna, antennaTip].map((mesh) => ({
-    mesh,
-    position: mesh.position.clone(),
-    rotation: mesh.rotation.clone(),
-  })),
+
 };
 
 function placePlayerAtSpacecraft() {
   ship.position.copy(spacecraft.exit);
   ship.position.y = terrainHeight(ship.position.x, ship.position.z) + playerGroundOffset;
-  astronautPreviousYaw = state.faceYaw;
+  astronautMotion.previousYaw = state.faceYaw;
   ship.rotation.set(0, state.faceYaw, 0);
 }
 placePlayerAtSpacecraft();
 scene.add(ship);
+const splitScreenPartner = createSplitScreenPartner(scene, ship, limbRig, terrainHeight, resolvePartnerMovement, handLaser);
+const clonePartnerNode = splitScreenPartner.cloneNode;
+const clothPaint = [suitFabric.shell, suitFabric.panel, suitFabric.reinforcement];
+const astronautCustomizer = createAstronautCustomizer({ inventories: inventoryWindows, renderer, environment: scene.environment,
+  astronaut: ship, clonePartnerNode,
+  parts: [
+    { key: 'suit', label: 'Anzug', surfaces: [suitFabric.shell, suitFabric.panel] },
+    { key: 'accent', label: 'Akzente', surfaces: [equipment.accent] },
+    { key: 'helmet', label: 'Helm', roots: [helmetAssembly], surfaces: [helmetShellMaterial, equipment.shell] },
+    { key: 'visor', label: 'Visier', roots: [visor], surfaces: [visorMaterial] },
+    { key: 'jetpack', label: 'Jetpack', roots: [backpack], surfaces: [equipment.shell, equipment.metal], previewBack: true },
+    { key: 'jetpack-accent', label: 'Jetpack-Akzente', roots: [backpack], surfaces: [equipment.accent], previewBack: true },
+    { key: 'neck', label: 'Hals', roots: [neck, neckRing, upperNeckRing, lowerNeckSeal],
+      surfaces: [suitFabric.reinforcement, materials.metalTrim, materials.rubber] },
+    { key: 'torso', label: 'Oberkörper', roots: [torso, upperTorsoPanel, lowerTorsoPanel, chestPanel],
+      surfaces: [...clothPaint, equipment.shell] },
+    { key: 'hips', label: 'Hüfte', roots: [pelvis, waistSeal, ...hipPacks], surfaces: [...clothPaint, materials.rubber] },
+    ...[...limbRig].reverse().flatMap(rig => {
+      const direction = rig.side > 0 ? 'left' : 'right';
+      const side = rig.side > 0 ? 'links' : 'rechts';
+      return [
+        ['shoulder', 'Schulter', [rig.shoulder, rig.shoulderRing], [suitFabric.panel, materials.metalTrim]],
+        ['upper-arm', 'Oberarm', [rig.upperArm], clothPaint],
+        ['elbow', 'Ellbogen', [rig.elbow, rig.elbowPad], clothPaint],
+        ['forearm', 'Unterarm', [rig.forearm, rig.wristRing], [...clothPaint, materials.metalTrim]],
+        ['glove', 'Handschuh', [rig.glove], [equipment.rubber, suitFabric.panel, suitFabric.reinforcement]],
+        ['thigh', 'Oberschenkel', [rig.hip, rig.thighRing, rig.upperLeg], [...clothPaint, materials.metalTrim]],
+        ['knee', 'Knie', [rig.knee, rig.kneePad], clothPaint],
+        ['shin', 'Unterschenkel', [rig.leg], clothPaint],
+        ['boot', 'Stiefel', [rig.boot, rig.ankleRing], [suitFabric.panel, suitFabric.reinforcement, equipment.rubber, materials.metalTrim]],
+      ].map(([key, label, roots, surfaces]) => ({ key: `${direction}-${key}`, label: `${label} ${side}`, roots, surfaces }));
+    }),
+  ],
+});
+const partnerFlashlight = clonePartnerNode(chestFlashlight);
+const partnerLensMaterial = flashlightLensMaterial.clone();
+partnerFlashlight.traverse(node => { if (node.material === flashlightLensMaterial) node.material = partnerLensMaterial; });
+let partnerLight;
+const partnerPose = {
+  state: splitScreenPartner.motionState,
+  ship: splitScreenPartner.avatar,
+  motion: createAstronautMotion(),
+  limbRig: splitScreenPartner.limbRig,
+  chestRig: clonePartnerNode(chestRig),
+  headRig: clonePartnerNode(headRig),
+  pelvis: clonePartnerNode(pelvis),
+  waistSeal: clonePartnerNode(waistSeal),
+  upperBody: clonePartnerNode(upperBody),
+  laserHand: clonePartnerNode(handLaser.parent),
+};
+const partnerFlames = clonePartnerNode(jetpackFlames);
+const partnerNozzles = jetpackNozzles.map(clonePartnerNode);
+for (const original of jetpackFlames.children) {
+  const flame = clonePartnerNode(original);
+  const { side, exhaust, glow } = original.userData;
+  flame.userData = { side, exhaust: clonePartnerNode(exhaust), glow: clonePartnerNode(glow) };
+  flame.userData.exhaust.material = exhaust.material.clone();
+}
+let partnerImpactCooldown = 0;
 materials.ground.userData.viewOrigin.value=ship.position;
 updateTerrainAroundPlayer();
 
@@ -3215,47 +3492,109 @@ function resetFootEffects() {
   }
 }
 
-function getSpacecraftObjective() {
+function getSpacecraftObjective(items = state) {
   const english = document.documentElement.lang === 'en';
-  if (state.spacecraftRepaired) return english ? 'Spacecraft repaired · Ready for takeoff' : 'Raumschiff repariert · Bereit zum Abheben';
-  const tank = state.fuelTank
+  if (items.spacecraftRepaired) return english ? 'Spacecraft repaired · Ready for takeoff' : 'Raumschiff repariert · Bereit zum Abheben';
+  const tank = items.fuelTank
     ? (english ? 'Fuel tank recovered' : 'Treibstofftank geborgen')
     : (english ? 'Recover a fuel tank after reading the archive in the abandoned building' : 'Notfallarchiv im verlassenen Gebäude lesen und Treibstofftank bergen');
-  const otherCrystals = state.crystals - Math.min(state.blueCrystals, 20);
-  const strut = state.landingStrut
+  const otherCrystals = items.crystals - Math.min(items.blueCrystals, 20);
+  const strut = items.landingStrut
     ? (english ? 'Landing strut recovered' : 'Landestütze geborgen')
     : (english ? 'Watchtower: Trasure Scan → excavate space treasure chest → recover landing strut' : 'Wachturm: Trasure Scan → Space-Schatztruhe ausgraben → Landestütze bergen');
   return english
-    ? `Crashed spacecraft · ${tank} · ${strut} · ${otherCrystals}/30 other crystals + ${state.blueCrystals}/20 blue crystals`
-    : `Raumschiff abgestürzt · ${tank} · ${strut} · ${otherCrystals}/30 weitere Kristalle + ${state.blueCrystals}/20 blaue Kristalle`;
+    ? `Crashed spacecraft · ${tank} · ${strut} · ${otherCrystals}/30 other crystals + ${items.blueCrystals}/20 blue crystals · ${items.copper}/${LANDING_STRUT_COPPER_COST} copper for the landing strut · ${items.salt}/${SPACECRAFT_SALT_COST} salt`
+    : `Raumschiff abgestürzt · ${tank} · ${strut} · ${otherCrystals}/30 weitere Kristalle + ${items.blueCrystals}/20 blaue Kristalle · ${items.copper}/${LANDING_STRUT_COPPER_COST} Kupfer für die Landestütze · ${items.salt}/${SPACECRAFT_SALT_COST} Salz`;
 }
 
 function updateInventoryResources() {
-  document.querySelector('#inventory-cors').textContent = `${state.cors} Cors`;
-  document.querySelector('#worm-horn').hidden = state.wormHorns === 0;
-  document.querySelector('#worm-horn-count').textContent = `${state.wormHorns} Stück`;
-  document.querySelector('#fuel-tank').hidden = state.fuelTank === 0;
-  document.querySelector('#landing-strut').hidden = state.landingStrut === 0;
-  document.querySelector('#equipment-title span').textContent = `${3 + (state.wormHorns > 0 ? 1 : 0) + state.fuelTank + state.landingStrut} Gegenstände`;
-  document.querySelector('#spacecraft-objective').textContent = getSpacecraftObjective();
+  for (const view of inventoryWindows) {
+    if (!view.partner || view.dialog.open) updateInventoryWindow(view);
+  }
+  refreshOpenTradingWindows();
+}
+
+function updateInventoryWindow(view) {
+  const { elements, partner } = view;
+  const items = partner ? partnerVitals : state;
+  const equipmentLost = playerGraves.holdsEquipment(Number(partner));
+  for (const id of ['laser-equipment', 'jetpack-equipment', 'sleeping-bag']) elements[id].hidden = equipmentLost;
+  const { fuelTank, landingStrut } = items;
+  elements['inventory-player-name'].hidden = !isSplitScreenActive();
+  elements['inventory-player-name'].textContent = playerNames[Number(partner)];
+  elements['inventory-cors'].textContent = `${items.cors} Cors`;
+  elements['worm-horn'].hidden = items.wormHorns === 0;
+  elements['worm-horn-count'].textContent = `${items.wormHorns} Stück`;
+  elements['fuel-tank'].hidden = fuelTank === 0;
+  elements['landing-strut'].hidden = landingStrut === 0;
+  const canister = !partner && !state.truckRepaired && state.truckCanister > 0;
+  const bumper = !partner && !state.truckRepaired && state.truckBumper === 1;
+  elements['truck-canister-item'].hidden = !canister;
+  elements['truck-bumper-item'].hidden = !bumper;
+  const recoveredParts = Number(canister) + Number(bumper);
+  elements['equipment-title'].querySelector('span').textContent = `${(equipmentLost ? 0 : 3) + (items.wormHorns > 0 ? 1 : 0) + fuelTank + landingStrut + recoveredParts} Gegenstände`;
+  elements['spacecraft-objective'].textContent = getSpacecraftObjective(items);
   for (const [kind, count, label] of [
-    ['stone', state.stones, 'Stein'],
-    ['crystal', state.crystals - state.blueCrystals, 'Violetter Kristall'],
-    ['blue-crystal', state.blueCrystals, 'Blauer Kristall'],
+    ['stone', items.stones, 'Stein'],
+    ['copper', items.copper, 'Kupfer'],
+    ['salt', items.salt, 'Salz'],
+    ['crystal', items.crystals - items.blueCrystals, 'Violetter Kristall'],
+    ['blue-crystal', items.blueCrystals, 'Blauer Kristall'],
   ]) {
-    const id = `inventory-${kind}`;
-    const slot = document.getElementById(id);
+    const slot = elements[`inventory-${kind}`];
     slot.classList.toggle('empty', count === 0);
     if (!slot.querySelector('img')) {
       slot.innerHTML = '<span class="resource-kind"></span><img class="stone-thumbnail"><strong></strong><small></small>';
       slot.querySelector('img').src = getStoneInventoryImage(kind);
       slot.querySelector('img').alt = label;
       slot.querySelector('strong').textContent = label;
-      slot.querySelector('.resource-kind').textContent = kind === 'stone' ? 'Mineral' : 'Selten';
+      slot.querySelector('.resource-kind').textContent = ['stone', 'copper', 'salt'].includes(kind) ? 'Mineral' : 'Selten';
     }
     slot.querySelector('small').textContent = count > 0 ? `${count} Stück` : 'Noch nicht gesammelt';
   }
-  document.querySelector('#inventory-total').textContent = `${state.stones + state.crystals} gesammelt`;
+  elements['inventory-total'].textContent = `${items.stones + items.copper + items.salt + items.crystals} gesammelt`;
+  updateResourceTransfer(view);
+}
+
+function updateResourceTransfer({ elements, partner }) {
+  const form = elements['resource-transfer'];
+  form.hidden = !isSplitScreenActive();
+  if (form.hidden) return;
+  const english = document.documentElement.lang === 'en';
+  const name = playerNames[Number(!partner)];
+  const items = partner ? partnerVitals : state;
+  const available = resourceAmount(items, elements['resource-transfer-kind'].value);
+  elements['resource-transfer-recipient'].textContent = english ? `Give to ${name}` : `An ${name} geben`;
+  elements['resource-transfer-available'].textContent = english ? `Available · ${available}` : `Verfügbar · ${available}`;
+  const input = elements['resource-transfer-amount'];
+  input.max = String(Math.max(1, available));
+  const amount = input.valueAsNumber;
+  elements['resource-transfer-send'].disabled = !Number.isSafeInteger(amount) || amount < 1 || amount > available;
+}
+
+for (const view of inventoryWindows) {
+  const { dialog, elements, partner } = view;
+  const kind = elements['resource-transfer-kind'];
+  const input = elements['resource-transfer-amount'];
+  for (const field of [kind, input]) {
+    field.addEventListener('input', () => updateResourceTransfer(view));
+    field.addEventListener('change', () => updateResourceTransfer(view));
+  }
+
+  elements['resource-transfer'].addEventListener('submit', event => {
+    event.preventDefault();
+    if (!isSplitScreenActive() || !dialog.open) return;
+    const source = partner ? partnerVitals : state;
+    const recipient = partner ? state : partnerVitals;
+    const amount = input.valueAsNumber;
+    if (!transferResource(source, recipient, kind.value, amount)) return;
+    const english = document.documentElement.lang === 'en';
+    const name = playerNames[Number(!partner)];
+    const label = kind.selectedOptions[0].textContent;
+    elements['resource-transfer-status'].textContent = english ? `${amount} × ${label} given to ${name}.` : `${amount} × ${label} an ${name} gegeben.`;
+    updateInventoryResources();
+    (partner ? partnerAudio : audio)?.play('buy');
+  });
 }
 
 function getRockDestructionTime(rock) {
@@ -3266,66 +3605,78 @@ function getRockStoneYield(rock) {
   return THREE.MathUtils.clamp(Math.round((rock.userData.hitRadius || 1) * 2), 1, 5);
 }
 
-function damageRock(rock, amount) {
-  amount *= 1 + state.laserLevel * 0.35;
+function clearRockProgress(rock) {
+  for (const target of [primaryRockProgress, partnerRockProgress]) {
+    if (target.rock === rock) target.rock = null;
+  }
+}
+
+function damageRock(rock, amount, effectsAudio = audio, progress = primaryRockProgress, items = state) {
+  if (!rock.visible) return;
+  amount *= 1 + items.laserLevel * 0.35;
   const duration = getRockDestructionTime(rock);
   rock.userData.laserDamage = Math.min(duration, (rock.userData.laserDamage || 0) + amount);
-  damagedRock = rock;
-  lastRockHitTime = performance.now();
+  progress.rock = rock;
+  progress.hitTime = performance.now();
   if (rock.userData.laserDamage >= duration - 0.00001) {
-    const isCrystal = rock.userData.isCrystal === true;
-    if (isCrystal) {
-      state.crystals += 1;
-      if (rock.userData.isBlueCrystal) state.blueCrystals += 1;
-      sandworm.awaken(state.crystals, ship.position, state.faceYaw);
+    if (rock.userData.iceId) {
+      if (!iceCrystals.mine(rock)) return;
+      items.salt += SALT_YIELD;
+    } else if (rock.userData.isCrystal) {
+      items.crystals += rock.userData.isBlueCrystal ? 1 : 3;
+      if (rock.userData.isBlueCrystal) items.blueCrystals += 1;
+      const explorer = items === state ? ship : splitScreenPartner.avatar;
+      sandworm.awaken(items.crystals, explorer.position, explorer.rotation.y);
     }
-    else state.stones += getRockStoneYield(rock);
+    else if (rock.userData.copperId) items.copper += COPPER_ORE_YIELD;
+    else items.stones += getRockStoneYield(rock);
     updateInventoryResources();
-    shatterRock(rock, rock.position);
-    damagedRock = null;
+    shatterRock(rock, rock.position, effectsAudio);
+    clearRockProgress(rock);
   }
 }
 
-function updateRockProgress() {
-  rockProgress.hidden = !state.running || !damagedRock || performance.now() - lastRockHitTime > 1000;
-  if (rockProgress.hidden) return;
-  rockProgress.querySelector('span').textContent = damagedRock.userData.isCrystal ? 'Kristall abbauen' : 'Stein zerstören';
-  damagedRock.updateWorldMatrix(true, true);
-  rockProgressBounds.setFromObject(damagedRock);
+function updateRockProgress(progress, view, offset, width, baseRate, active, laserLevel = state.laserLevel) {
+  const { element, rock, hitTime, time, bar } = progress;
+  element.hidden = !active || !rock?.visible || performance.now() - hitTime > 1000;
+  if (element.hidden) return;
+  element.querySelector('span').textContent = rock.userData.iceId ? 'Eiskristall abbauen'
+    : rock.userData.copperId ? 'Kupfer abbauen' : rock.userData.isCrystal ? 'Kristall abbauen' : 'Stein zerstören';
+  rock.updateWorldMatrix(true, true);
+  rockProgressBounds.setFromObject(rock);
   rockProgressBounds.getCenter(rockProgressPosition);
   rockProgressPosition.y = rockProgressBounds.max.y + 0.35;
-  camera.updateMatrixWorld(true);
-  rockProgressPosition.project(camera);
+  view.updateMatrixWorld(true);
+  rockProgressPosition.project(view);
   if (Math.abs(rockProgressPosition.x) > 1 || Math.abs(rockProgressPosition.y) > 1
       || rockProgressPosition.z < -1 || rockProgressPosition.z > 1) {
-    rockProgress.hidden = true;
+    element.hidden = true;
     return;
   }
-  rockProgress.style.left = `${(rockProgressPosition.x * 0.5 + 0.5) * innerWidth}px`;
-  rockProgress.style.top = `${(0.5 - rockProgressPosition.y * 0.5) * innerHeight}px`;
-  const damage = damagedRock.userData.laserDamage || 0;
-  const rate = (aboardSpacecraft ? 2 * spacecraftShotDamage / spacecraftShotInterval
-    : state.weaponMode === 'shots' ? laserShotDamage / laserShotInterval : 1) * (1 + state.laserLevel * 0.35);
-  const duration = getRockDestructionTime(damagedRock);
-  const remaining = Math.max(0, duration - damage) / rate;
-  rockTime.textContent = `${remaining.toFixed(1).replace('.', ',')} s`;
-  rockDamage.max = duration;
-  rockDamage.value = damage;
+  element.style.left = `${offset + (rockProgressPosition.x * 0.5 + 0.5) * width}px`;
+  element.style.top = `${(0.5 - rockProgressPosition.y * 0.5) * innerHeight}px`;
+  const damage = rock.userData.laserDamage || 0;
+  const duration = getRockDestructionTime(rock);
+  const remaining = Math.max(0, duration - damage) / (baseRate * (1 + laserLevel * 0.35));
+  time.textContent = `${remaining.toFixed(1).replace('.', ',')} s`;
+  bar.max = duration;
+  bar.value = damage;
 }
 
-function shatterRock(rock, impactPosition) {
-  const isCrystal = rock.userData.isCrystal === true;
-  const isBlueCrystal = rock.userData.isBlueCrystal === true;
-  const crystalPalette = isBlueCrystal ? blueCrystalDebrisMaterials : crystalDebrisMaterials;
-  audio.play(isCrystal ? 'crystal' : 'rock', 1, impactPosition, rock.userData.hitRadius || 1);
-  const fragmentCount = isBlueCrystal ? 12 : isCrystal ? 30 : getRockStoneYield(rock);
+function shatterRock(rock, impactPosition, effectsAudio = audio) {
+  const crystalPalette = getCrystalDebris(rock);
+  const isCrystal = Boolean(crystalPalette);
+  const isIceCrystal = Boolean(rock.userData.iceId);
+  const isSmallCrystal = isIceCrystal || rock.userData.isBlueCrystal === true;
+  effectsAudio.play(isCrystal ? 'crystal' : 'rock', 1, impactPosition, rock.userData.hitRadius || 1);
+  const fragmentCount = isSmallCrystal ? 12 : isCrystal ? 30 : getRockStoneYield(rock);
   const baseRadius = rock.userData.hitRadius || 1;
 
   for (let i = 0; i < fragmentCount; i += 1) {
     const fragment = rockFragments[rockFragmentIndex];
     rockFragmentIndex = (rockFragmentIndex + 1) % rockFragments.length;
     fragment.material = isCrystal
-      ? (i % 5 === 0 ? blackCrystalDebrisMaterial : crystalPalette[i % crystalPalette.length])
+      ? (i % 5 === 0 && !isIceCrystal ? blackCrystalDebrisMaterial : crystalPalette[i % crystalPalette.length])
       : stoneFragmentMaterials[rock.userData.stoneMaterialIndex ?? 0];
     fragment.geometry = isCrystal ? (i >= 8 ? crystalFragmentGeometry : rockFragmentGeometry) : fragment.userData.stoneGeometry;
     fragment.userData.stoneDebris = !isCrystal;
@@ -3335,7 +3686,7 @@ function shatterRock(rock, impactPosition) {
 
     fragment.position.set(
       impactPosition.x + THREE.MathUtils.randFloatSpread(baseRadius * 0.45),
-      terrainHeight(impactPosition.x, impactPosition.z) + THREE.MathUtils.randFloat(0.18, isBlueCrystal ? 0.9 : isCrystal ? 2.8 : 0.58),
+      terrainHeight(impactPosition.x, impactPosition.z) + THREE.MathUtils.randFloat(0.18, isSmallCrystal ? 0.9 : isCrystal ? 2.8 : 0.58),
       impactPosition.z + THREE.MathUtils.randFloatSpread(baseRadius * 0.45),
     );
     fragment.rotation.set(THREE.MathUtils.randFloat(0, Math.PI), THREE.MathUtils.randFloat(0, Math.PI), THREE.MathUtils.randFloat(0, Math.PI));
@@ -3343,7 +3694,7 @@ function shatterRock(rock, impactPosition) {
     if (isCrystal) {
       const size = i < 8 ? THREE.MathUtils.randFloat(0.9, 1.8) : THREE.MathUtils.randFloat(0.18, 0.65);
       fragment.scale.set(size, size * THREE.MathUtils.randFloat(1.1, 2), size * 0.8);
-      if (isBlueCrystal) fragment.scale.multiplyScalar(0.4);
+      if (isSmallCrystal) fragment.scale.multiplyScalar(0.4);
     }
     fragment.visible = true;
     fragment.userData.age = 0;
@@ -3356,14 +3707,24 @@ function shatterRock(rock, impactPosition) {
     );
   }
 
-  if (isBlueCrystal) {
+  if (isIceCrystal) return;
+  if (rock.userData.copperId) {
+    copperMines.mine(rock);
+  } else if (rock.userData.isBlueCrystal) {
+    rock.userData.depleted = true;
     rock.visible = false;
     rock.userData.laserDamage = 0;
-  } else placeGroundObjectAroundPlayer(rock, 0.18, 152, 36);
+  } else if (rock.userData.partnerScenery && rock.userData.isCrystal) {
+    placePartnerRock(rock, splitScreenPartner.avatar.position);
+  } else {
+    const { x, z } = scatterOffset(stonePlacement.streamRange, true);
+    const origin = rock.userData.partnerScenery ? splitScreenPartner.avatar.position : ship.position;
+    moveGroundObject(rock, stonePlacement.height, origin.x + x, origin.z + z);
+  }
 }
 
 function findRockHitByPoint(position, extraRadius = 0.25) {
-  for (const rock of rocks) {
+  for (const rock of miningTargets()) {
     if (!rock.visible) continue;
     const dx = position.x - rock.position.x;
     const dz = position.z - rock.position.z;
@@ -3437,27 +3798,61 @@ function updateRockFragments(delta) {
   }
 }
 
-function isInsideBaseBuilding() {
-  return planetaryBase.inside(ship.position) && ship.position.y < baseLocation.ground + baseLayout.height;
+function isInsideBaseBuilding(position = ship.position) {
+  return planetaryBase.inside(position) && position.y < baseLocation.ground + baseLayout.height;
+}
+
+function poseLaserArm(arm, wristRotation = arm.glove.quaternion) {
+  const { upperArm, forearm } = astronautAnatomy;
+  // A right triangle fixes the elbow bend while the wrist tracks the crosshair.
+  const wristTarget = new THREE.Vector3(arm.side * 0.035, -upperArm, forearm)
+    .setLength(Math.hypot(upperArm, forearm)).applyQuaternion(chestRig.quaternion)
+    .add(arm.shoulder.position);
+  poseAstronautArms(arm, { wristRotation, wristTarget });
+}
+
+function alignLaserWithTarget(firstPersonWeapon) {
+  const aimingPart = firstPersonWeapon ? handLaser.group : handLaser.parent;
+  const arm = firstPersonWeapon ? null : limbRig.find(rig => rig.glove === aimingPart);
+  if (arm) poseLaserArm(arm);
+  aimingPart.parent.updateWorldMatrix(true, false);
+  laserAimParentInverse.copy(aimingPart.parent.matrixWorld).invert();
+  laserAimParentTarget.copy(laserAimTarget).applyMatrix4(laserAimParentInverse);
+  // Aim from the muzzle, correcting for its offset from the wrist. Re-solve the
+  // elbow after turning the hand so both the grip and the arm stay connected.
+  for (let step = 0; step < 6; step += 1) {
+    handLaser.group.updateWorldMatrix(true, false);
+    laserAimParentMuzzle.set(0, 0.018, 0.55).applyMatrix4(handLaser.group.matrixWorld)
+      .applyMatrix4(laserAimParentInverse);
+    laserAimDirection.subVectors(laserAimParentTarget, laserAimParentMuzzle);
+    if (laserAimDirection.lengthSq() < 0.000001) break;
+    laserAimDirection.normalize();
+    laserAimParentForward.copy(laserForwardLocal).transformDirection(handLaser.group.matrixWorld)
+      .transformDirection(laserAimParentInverse);
+    laserAimCorrection.setFromUnitVectors(laserAimParentForward, laserAimDirection);
+    aimingPart.quaternion.premultiply(laserAimCorrection);
+    if (arm) poseLaserArm(arm);
+  }
 }
 
 function updateLaser(delta) {
   if (!handLaser) return;
-  const indoors = aboardSpacecraft || isInsideBaseBuilding() || watchtower.inside(ship.position);
-  if (indoors) {
-    if (!aboardSpacecraft) state.laserActive = false;
-    handLaser.visibleUntil = 0;
+  const stowed=shouldStowLaser();
+  handLaser.stowed=stowed;
+  const indoors = aboardSpacecraft || Boolean(truckRide) || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position);
+  if (indoors || stowed || !state.running || handLaser.aimFirstPerson !== state.firstPerson) {
+    handLaser.aimHeld = false;
+  }
+  if (indoors || stowed) {
+    if (!aboardSpacecraft || stowed) state.laserActive = false;
     handLaser.beam.visible = handLaser.muzzleFlash.visible = false;
     handLaser.beam.material.opacity = 0;
   }
-  const now = performance.now();
-  if (aboardSpacecraft || !state.firstPerson || !state.running) handLaser.visibleUntil = 0;
-  else if (state.laserActive) handLaser.visibleUntil = now + 5000;
-  const raisingWeapon = !aboardSpacecraft && state.firstPerson && state.running && (state.laserActive || now < handLaser.visibleUntil);
+  const raisingWeapon = !indoors && !stowed && state.firstPerson && state.running && (state.laserActive || handLaser.aimHeld);
   handLaser.raiseAmount = THREE.MathUtils.damp(
     handLaser.raiseAmount, raisingWeapon ? 1 : 0, raisingWeapon ? 12 : 7, delta,
   );
-  if (aboardSpacecraft || !state.firstPerson || !state.running || (!raisingWeapon && handLaser.raiseAmount < 0.002)) {
+  if (stowed || aboardSpacecraft || !state.firstPerson || !state.running || (!raisingWeapon && handLaser.raiseAmount < 0.002)) {
     handLaser.raiseAmount = 0;
   }
   const firstPersonWeapon = state.firstPerson && state.running && (raisingWeapon || handLaser.raiseAmount > 0);
@@ -3468,14 +3863,16 @@ function updateLaser(delta) {
     : 0;
   const weaponSway = Math.sin(state.runCycle) * movementSway;
   const weaponBob = Math.sin(state.runCycle * 2) * movementSway;
-  const weaponParent = firstPersonWeapon ? camera : handLaser.parent;
+  const weaponParent = stowed ? laserHolster : firstPersonWeapon ? camera : handLaser.parent;
   if (handLaser.group.parent !== weaponParent) {
     weaponParent.add(handLaser.group);
     handLaser.group.position.copy(handLaser.restingPosition);
     handLaser.group.rotation.copy(laserBaseRotation);
     if (firstPersonWeapon) handLaser.group.rotation.set(0, Math.PI, 0);
   }
-  if (firstPersonWeapon) {
+  if (stowed) {
+    handLaser.group.position.set(0,0,0);
+  } else if (firstPersonWeapon) {
     camera.updateMatrixWorld(true);
     // Keep the actual firing weapon in view, so beams and shots leave its muzzle.
     const loweredAmount = 1 - handLaser.raiseAmount;
@@ -3483,29 +3880,42 @@ function updateLaser(delta) {
     handLaser.group.position.x += weaponSway * 0.012;
     handLaser.group.position.y += weaponBob * 0.009;
   }
-  if (firstPersonWeapon) handLaser.group.rotation.set(0, Math.PI, 0);
+  if (stowed) handLaser.group.rotation.set(0,0,0);
+  else if (firstPersonWeapon) handLaser.group.rotation.set(0, Math.PI, 0);
   else handLaser.group.rotation.copy(laserBaseRotation);
 
-  handLaser.canFire = !indoors;
+  handLaser.canFire = !indoors && !stowed && !playerDeaths[0] && !playerGraves.holdsEquipment(0);
+  const firing = state.running && state.laserActive && handLaser.canFire;
+  const beamActive = primaryTools.laser.hold(firing && state.weaponMode === 'beam');
   let beamLength = laserRange;
-  if (state.running && state.laserActive && handLaser.canFire) {
+  if (firing) {
     camera.updateMatrixWorld(true);
     laserAimScreen.set(state.aimX * 2 - 1, 1 - state.aimY * 2);
     laserAimRay.setFromCamera(laserAimScreen, camera);
     world.updateMatrixWorld(true);
-    const hits = laserAimRay.intersectObjects([...terrainTiles, ...rocks.filter(rock => rock.visible), ...mountains, planetaryBase.group, abandonedBuilding.group, watchtower.group, ...(state.treasureExcavated?[spaceTreasure.body]:[]), ...sandworm.getLaserTargets()], true);
-    if (hits.length) laserAimTarget.copy(hits[0].point);
+    const ray = laserAimRay.ray;
+    const aimHit = findWeaponSurfaceHit(ray.origin, ray.direction, laserRange, null, state);
+    if (aimHit) laserAimTarget.copy(aimHit.point);
     else laserAimRay.ray.at(laserRange, laserAimTarget);
 
-    // Only the beam aims at the crosshair; the weapon keeps its resting orientation.
+    alignLaserWithTarget(firstPersonWeapon);
+    handLaser.aimHeld = true;
+    handLaser.aimFirstPerson = state.firstPerson;
+    handLaser.heldAimRotation.copy((firstPersonWeapon ? handLaser.group : handLaser.parent).quaternion);
     handLaser.group.updateWorldMatrix(true, false);
     laserAimLocal.copy(laserAimTarget);
     handLaser.group.worldToLocal(laserAimLocal);
     laserAimLocal.sub(new THREE.Vector3(0, 0.018, 0.55));
     beamLength = Math.max(0.01, laserAimLocal.length());
+  } else if (handLaser.aimHeld) {
+    if (firstPersonWeapon) handLaser.group.quaternion.copy(handLaser.heldAimRotation);
+    else {
+      const arm = limbRig.find(rig => rig.glove === handLaser.parent);
+      poseLaserArm(arm, handLaser.heldAimRotation);
+    }
   }
 
-  const targetOpacity = state.running && state.laserActive && handLaser.canFire && state.weaponMode === 'beam' ? 0.98 : 0;
+  const targetOpacity = beamActive ? 0.98 : 0;
   const currentOpacity = handLaser.beam.material.opacity;
   const nextOpacity = THREE.MathUtils.damp(currentOpacity, targetOpacity, 24, delta);
   const pulse = targetOpacity > 0 ? 0.82 + Math.sin(clock.elapsedTime * 32) * 0.18 : 0;
@@ -3517,7 +3927,7 @@ function updateLaser(delta) {
   handLaser.muzzleFlash.material.opacity = nextOpacity * 0.72 * pulse;
   // Preserve the last beam transform while fading out or aiming behind the player.
   // Resetting it here used to visibly snap the beam back to the barrel axis.
-  if (state.running && state.laserActive && handLaser.canFire) {
+  if (beamActive) {
     handLaser.beam.scale.set(1, 1, beamLength / laserRange);
     laserAimLocal.normalize();
     handLaser.beam.quaternion.setFromUnitVectors(laserForwardLocal, laserAimLocal);
@@ -3530,14 +3940,14 @@ function updateLaser(delta) {
     state.beamHitCooldown -= delta;
   }
 
-  if (state.running && state.laserActive && handLaser.canFire && state.weaponMode === 'beam') {
+  if (beamActive) {
     handLaser.group.updateMatrixWorld(true);
     handLaser.group.localToWorld(laserBeamOrigin.set(0, 0.018, 0.58));
     laserBeamDirection.copy(laserForwardLocal).transformDirection(handLaser.group.matrixWorld).normalize();
     laserBeamDirection.copy(laserAimTarget).sub(laserBeamOrigin).normalize();
-    const hit = findWeaponSurfaceHit(laserBeamOrigin, laserBeamDirection, laserRange);
+    const hit = findWeaponSurfaceHit(laserBeamOrigin, laserBeamDirection, laserRange, null, state);
     if (hit) {
-      if (state.beamHitCooldown <= 0 && !hit.worm) {
+      if (state.beamHitCooldown <= 0 && !hit.worm && !hit.player) {
         emitRockImpact(hit);
         state.beamHitCooldown = 0.065;
       }
@@ -3550,6 +3960,7 @@ function updateLaser(delta) {
       handLaser.beam.quaternion.setFromUnitVectors(laserForwardLocal, laserAimLocal);
       handLaser.beam.scale.z = length / laserRange;
       handLaser.beam.position.set(0, 0.018, 0.55).addScaledVector(laserAimLocal, length / 2);
+      if (applyPlayerLaserHit(hit, true)) return;
       if (hit.worm) sandworm.hitLaser(hit.object, 'beam');
       if (hit.rock) damageRock(hit.rock, delta);
     }
@@ -3557,7 +3968,7 @@ function updateLaser(delta) {
 }
 
 function emitLaserShot() {
-  if (!handLaser || !handLaser.canFire || isInsideBaseBuilding() || watchtower.inside(ship.position)) return;
+  if (!handLaser || !handLaser.canFire || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)) return;
   audio.play('shot');
   handLaser.group.updateMatrixWorld(true);
   handLaser.group.localToWorld(laserMuzzleWorld.set(0, 0.018, 0.58));
@@ -3568,7 +3979,7 @@ function emitLaserShot() {
   spawnLaserShot(laserMuzzleWorld, laserShotDirection);
 }
 
-function spawnLaserShot(origin, direction, speed = laserShotSpeed, damage = laserShotDamage, scale = 1, source = 'hand') {
+function spawnLaserShot(origin, direction, speed = laserShotSpeed, damage = laserShotDamage, scale = 1, source = 'hand', partner = false) {
   const shot = laserShots[laserShotIndex];
   laserShotIndex = (laserShotIndex + 1) % laserShots.length;
   shot.position.copy(origin);
@@ -3579,33 +3990,42 @@ function spawnLaserShot(origin, direction, speed = laserShotSpeed, damage = lase
   shot.userData.velocity.copy(direction).multiplyScalar(speed);
   shot.userData.damage = damage;
   shot.userData.source = source;
+  shot.userData.partner = partner;
   shot.userData.core.material.opacity = 1;
   shot.userData.trail.material.opacity = 0.58;
   shot.userData.halo.material.opacity = 0.18;
   shot.scale.setScalar(scale);
 }
 
-function emitSpacecraftShots() {
-  spacecraftShotDirection.copy(laserForwardLocal).applyQuaternion(spacecraft.group.quaternion);
-  for (const muzzle of spacecraft.weaponMuzzles) {
-    spawnLaserShot(muzzle, spacecraftShotDirection, spacecraftShotSpeed, spacecraftShotDamage, 2.4, 'spacecraft');
+function emitSpacecraftShots(craft = spacecraft, effectsAudio = audio, partner = false) {
+  spacecraftShotDirection.copy(laserForwardLocal).applyQuaternion(craft.group.quaternion);
+  for (const muzzle of craft.weaponMuzzles) {
+    spawnLaserShot(muzzle, spacecraftShotDirection, spacecraftShotSpeed, spacecraftShotDamage, 2.4, 'spacecraft', partner);
   }
-  spacecraft.flashWeapons();
-  audio.play('shot', 1.3, spacecraft.group.position);
+  craft.flashWeapons();
+  effectsAudio?.play('shot', 1.3, craft.group.position);
+}
+
+function emitPartnerLaserShot(origin, direction) {
+  if (!partnerTools.laser.trigger()) return false;
+  spawnLaserShot(origin, direction, laserShotSpeed, laserShotDamage, 1, 'hand', true);
+  partnerAudio?.play('shot');
+  return true;
 }
 
 function updateLaserShots(delta) {
   const spacecraftCanFire = aboardSpacecraft && !spacecraftExitRequested;
-  if (state.running && state.laserActive && (spacecraftCanFire || (!aboardSpacecraft && handLaser?.canFire && state.weaponMode === 'shots'))) {
+  if (state.running && state.laserActive && spacecraftCanFire) {
     state.shotCooldown -= delta;
     if (state.shotCooldown <= 0) {
-      if (spacecraftCanFire) emitSpacecraftShots();
-      else emitLaserShot();
-      state.shotCooldown = spacecraftCanFire ? spacecraftShotInterval : laserShotInterval;
+      emitSpacecraftShots();
+      state.shotCooldown = spacecraftShotInterval;
     }
   } else {
     state.shotCooldown = Math.min(state.shotCooldown, 0.02);
   }
+  if (state.running && state.laserActive && !aboardSpacecraft && handLaser?.canFire && state.weaponMode === 'shots'
+    && primaryTools.laser.trigger()) emitLaserShot();
 
   for (const shot of laserShots) {
     if (!shot.visible) continue;
@@ -3620,12 +4040,17 @@ function updateLaserShots(delta) {
     shot.userData.core.material.opacity = fade;
     shot.userData.trail.material.opacity = 0.6 * fade * pulse;
     shot.userData.halo.material.opacity = 0.18 * fade * pulse;
-    const hit = findWeaponSurfaceHit(shotPreviousPosition, laserShotTarget, shot.userData.velocity.length() * delta);
+    const shooter = shot.userData.partner ? partnerVitals : state;
+    const hit = findWeaponSurfaceHit(shotPreviousPosition, laserShotTarget, shot.userData.velocity.length() * delta, null, shooter);
     if (hit) {
-      if (hit.worm) sandworm.hitLaser(hit.object);
-      else emitRockImpact(hit);
-      if (hit.rock) damageRock(hit.rock, shot.userData.damage);
       shot.visible = false;
+      if (applyPlayerLaserHit(hit)) continue;
+      if (hit.worm) sandworm.hitLaser(hit.object);
+      else emitRockImpact(hit, shot.userData.partner ? partnerAudio : audio);
+      if (hit.rock) {
+        if (shot.userData.partner) damageRock(hit.rock, shot.userData.damage, partnerAudio, partnerRockProgress, partnerVitals);
+        else damageRock(hit.rock, shot.userData.damage);
+      }
       continue;
     }
     if (progress >= 1) {
@@ -3653,6 +4078,7 @@ function footprintGroundHeight(x, z) {
 function emitFootprint(position, yaw, side) {
   const footprint = footprintPool[footprintIndex];
   footprintIndex = (footprintIndex + 1) % footprintPool.length;
+  const ice = iceCoverageAt(position.x, position.z);
 
   footprint.position.set(position.x, terrainHeight(position.x, position.z) + 0.028, position.z);
   footprint.rotation.set(0, yaw, 0);
@@ -3662,6 +4088,7 @@ function emitFootprint(position, yaw, side) {
 
   for (const mark of footprint.userData.marks) {
     mark.material.opacity = footprint.userData.strength;
+    mark.material.color.copy(materials.footprint.color).lerp(glacierIce, ice * 0.76);
     const vertices = mark.geometry.attributes.position;
     const uv = mark.geometry.attributes.uv;
     const baseUv = footprintGeometry.attributes.uv;
@@ -3684,6 +4111,7 @@ function emitFootprint(position, yaw, side) {
 
 function emitFootDust(position, movementAmount) {
   const puffCount = movementAmount > 0.72 ? 2 : 1;
+  const ice = iceCoverageAt(position.x, position.z);
   for (let i = 0; i < puffCount; i += 1) {
     const puff = footDustPuffs[footDustIndex];
     footDustIndex = (footDustIndex + 1) % footDustPuffs.length;
@@ -3695,6 +4123,7 @@ function emitFootDust(position, movementAmount) {
       position.z + THREE.MathUtils.randFloatSpread(spread),
     );
     puff.scale.setScalar(0.075 + movementAmount * 0.04);
+    puff.material.color.copy(materials.footDust.color).lerp(iceDustColor, ice);
     puff.material.opacity = 0.34;
     puff.visible = true;
     puff.userData.age = 0;
@@ -3711,7 +4140,7 @@ function emitFootDust(position, movementAmount) {
 }
 
 function emitStepEffects(movementAmount) {
-  if (movementAmount < 0.16 || isPlayerStandingStill() || watchtowerGrounded) return;
+  if (movementAmount < 0.16 || isPlayerStandingStill() || watchtowerGrounded || garage.inside(ship.position)) return;
 
   ship.updateMatrixWorld(true);
 
@@ -3755,16 +4184,32 @@ function updateFootEffects(delta) {
 
 const clock = new THREE.Clock();
 
-function resetGame({ preserveSlot = false } = {}) {
+function resetGame() {
+  for (const { dialog } of inventoryWindows) dialog.close();
+  astronautCustomizer.restore();
+  for (const rock of partnerRocks) rock.removeFromParent();
+  partnerRocks.length = 0;
+  partnerBlueCrystalGroups.length = 0;
+  partnerGrass.clear();
+  partnerGrass.visible = false;
+  for (const { buy, sell } of tradingWindows) {
+    sell.close();
+    buy.close();
+  }
+  truckLaserFiring = false;
+  primaryTruckLaser.stop(true);
+  partnerTruckLaser?.stop(true);
+  truckRide = null;
+  garage.resetTruckDoor();
+  setTruckLocation();
   aboardSpacecraft = false;
   spacecraftThirdPerson = false;
   spacecraftExitRequested = false;
   spacecraft.setBoarded(false, true);
   spacecraft.resetFlight();
   audio.setCockpit(false);
-  restartAfterDeath = false;
-  deathRespawn = null;
-  if (!preserveSlot) currentRunHasSave = false;
+  playerDeaths.fill(null);
+  playerGraves.clear();
   clearTimeout(sleepTimer);
   sleepTimer = null;
   sleepFade?.cancel();
@@ -3772,44 +4217,68 @@ function resetGame({ preserveSlot = false } = {}) {
   isSleeping = false;
   sleepOverlay.hidden = true;
   seatedBench = null;
+  partnerSeatedBench = null;
+  partnerWeaponMode = 'beam';
+  partnerSpacecraftShotCooldown = 0;
+  for (const tools of playerTools) {
+    tools.jetpack.reset();
+    tools.laser.reset();
+  }
+  splitScreenPartner.setFirstPerson(false);
+  scanner.clear();
+  partnerScanner.clear();
   curseMessage.reset();
   sandstorm.reset();
+  alienWildlife.reset(spacecraft.exit);
   tornadoFlight.reset();
+  partnerTornadoFlight.reset();
   state.health = 100;
   state.healthRecoveryDelay = state.fallDistance = 0;
   state.hurtCooldown = 0;
   state.hurtFlash = 0;
+  state.playerBeamCooldown = 0;
   document.querySelector('#app').style.setProperty('--hurt-opacity', 0);
-  if (!preserveSlot) saveNameInput.value = 'Mein Spielstand';
+  splitScreenOverlay.style.setProperty('--partner-hurt-opacity', 0);
+  saveNameInput.value = 'Mein Spielstand';
   refreshLoadButton();
   try {
-    if (!preserveSlot) {
-      const emptySlot = readSaves(localStorage).findIndex((saved) => !saved);
-      activeSaveSlot = emptySlot < 0 ? 0 : emptySlot;
-    }
+    const emptySlot = readSaves(localStorage).findIndex((saved) => !saved);
+    activeSaveSlot = emptySlot < 0 ? 0 : emptySlot;
     saveSlot.value = String(activeSaveSlot);
   } catch { /* Saving reports storage errors in the pause menu. */ }
   dayStartedAt = performance.now();
   state.cors = 0;
+  Object.assign(partnerVitals, emptyPersonalItems(), { health: 100, cors: 0, healthRecoveryDelay: 0,
+    fallDistance: 0, hurtCooldown: 0, hurtFlash: 0, playerBeamCooldown: 0 });
   state.stones = 0;
   state.crystals = 0;
   state.blueCrystals = 0;
+  state.copper = 0;
+  state.salt = 0;
+  copperMines.restore();
+  iceCrystals.restore();
   state.laserLevel = 0;
   state.jetpackLevel = 0;
   state.scannerLevel = 0;
   state.passKey = 0;
   state.abandonedUnlocked = 0;
   state.archiveActivated = state.archiveRead = state.fuelTank = state.spacecraftRepaired = 0;
+  garage.setLocked(true);
+  partnerVehicles?.restore();
+  state.truckCanister = state.truckBumper = state.truckRepaired = 0;
+  syncTruckRepairProps();
   state.landingStrut = state.treasureScanned = state.treasureExcavated = state.treasureOpened = 0;
   watchtowerGrounded = false;
   watchtower.lift.reset();
+  partnerOnLift = false;
   spaceTreasure.restore(state);
   spacecraft.setDamaged(true);
+  syncPartnerVehicleProgress();
   state.wormHorns = 0;
   state.curseLifted = false;
   document.querySelector('#curse-message').textContent = curseWarningText;
   updateInventoryResources();
-  damagedRock = null;
+  primaryRockProgress.rock = partnerRockProgress.rock = null;
   for (const shot of laserShots) shot.visible = false;
   for (const rock of rocks) rock.userData.laserDamage = 0;
   state.running = true;
@@ -3827,6 +4296,7 @@ function resetGame({ preserveSlot = false } = {}) {
   state.aimX = 0.5;
   state.aimY = 0.5;
   state.sprinting = false;
+  sprintEnabled = false;
   state.laserActive = false;
   state.shotCooldown = 0;
   state.beamHitCooldown = 0;
@@ -3840,24 +4310,27 @@ function resetGame({ preserveSlot = false } = {}) {
   state.runCycle = 0;
   state.gaitBlend = 0;
   state.sprintBlend = 0;
-  astronautFlightBlend = 0;
-  astronautFlightDirection.set(0, 0);
-  for (const key of Object.keys(astronautFlightPose)) astronautFlightPose[key] = 0;
+  astronautMotion.flightBlend = 0;
+  astronautMotion.flightDirection.set(0, 0);
+  for (const key of Object.keys(astronautMotion.flightPose)) astronautMotion.flightPose[key] = 0;
   for (const rig of limbRig) {
     rig.armSwing = 0;
     rig.armSideSwing = 0;
     rig.handGrip = 0;
     poseAstronautHand(rig, 0);
   }
-  astronautGroundDirection.set(1, 0);
-  astronautPreviousForward = 0;
-  astronautAccelerationLean = 0;
-  astronautPreviousFlight = 0;
-  astronautLandingCompression = 0;
-  astronautPreviousYaw = state.faceYaw;
+  astronautMotion.groundDirection.set(1, 0);
+  astronautMotion.previousForward = 0;
+  astronautMotion.accelerationLean = 0;
+  astronautMotion.previousFlight = 0;
+  astronautMotion.landingCompression = 0;
+  astronautMotion.landingVelocity = 0;
+  astronautMotion.previousYaw = state.faceYaw;
   headRig.rotation.set(0, 0, 0);
   activeKeys.clear();
   placePlayerAtSpacecraft();
+  splitScreenPartner.reset(ship.position, state.faceYaw);
+  syncSplitScreenLayout();
   updateTerrainAroundPlayer();
   resetSceneryAroundPlayer();
   resetFootEffects();
@@ -3869,53 +4342,187 @@ function resetGame({ preserveSlot = false } = {}) {
 }
 
 function gameOver(reason) {
-  deathRespawn = { x: ship.position.x, z: ship.position.z, yaw: state.faceYaw };
-  audio.silence(); audio.play('death');
-  state.running = false;
-  if (inventory.open) inventory.close();
-  restartAfterDeath = true;
-  state.laserActive = false;
-  state.jetpackActive = false;
-  activeKeys.clear();
-  if (document.pointerLockElement === canvas) document.exitPointerLock();
-  document.querySelector('#app').classList.remove('is-playing');
-  state.best = Math.max(state.best, Math.floor(state.score));
-  localStorage.setItem('orbital-drift-best', String(state.best));
-  overlayTitle.textContent = 'Run ended';
-  overlayCopy.textContent = reason || `Score ${Math.floor(state.score)}. Launch again and push the run further.`;
-  startButton.textContent = 'Restart';
-  overlay.classList.add('visible');
-  updateHud();
+  if (beginPlayerDeath(0) && reason) curseMessage.show(reason, { keepHistory: false });
 }
 
+function beginPlayerDeath(owner) {
+  if (!state.running || playerDeaths[owner]) return false;
+  const partner = owner === 1;
+  const avatar = partner ? splitScreenPartner.avatar : ship;
+  const items = partner ? partnerVitals : state;
+  const position = avatar.position.clone();
+  playerDeaths[owner] = { elapsed: 0, position, yaw: avatar.rotation.y };
+  playerTools[owner].jetpack.release();
+  playerTools[owner].laser.release();
+  const keys = partner ? graveItemKeys : [...graveItemKeys, ...sharedInventoryKeys];
+  const carried = {};
+  for (const key of keys) {
+    if (!partner && state.truckRepaired && (key === 'truckCanister' || key === 'truckBumper')) continue;
+    if (items[key] > 0) carried[key] = items[key];
+    items[key] = 0;
+  }
+  playerGraves.add(owner, position.x, position.z, carried, !playerGraves.holdsEquipment(owner));
+  items.health = 0;
+  const { buy, sell } = tradingWindows[owner];
+  sell.close();
+  buy.close();
+  inventoryWindows[owner].dialog.close();
+  if (watchtower.lift.isRiding() && partnerOnLift === partner) {
+    watchtower.lift.restore({ ...watchtower.lift.snapshot(), riding: false });
+    partnerOnLift = false;
+  }
+  if (partner) {
+    partnerSeatedBench = null;
+    splitScreenPartner.stop();
+    partnerTruckLaser?.stop();
+    partnerScanner.clear();
+  } else {
+    if (truckRide) finishTruckExit(true);
+    if (aboardSpacecraft) completeSpacecraftExit();
+    seatedBench = null;
+    state.laserActive = state.jetpackActive = false;
+    state.jetpackBurn = 0;
+    activeKeys.clear();
+    clearControllerInput();
+    updateMovementInputs();
+    primaryTruckLaser.stop();
+    scanner.clear();
+    syncTruckRepairProps();
+  }
+  for (const flame of (partner ? partnerFlames : jetpackFlames).children) flame.visible = false;
+  (partner ? partnerAudio : audio).play('death');
+  updateInventoryResources();
+  updateHud();
+  return true;
+}
+
+const deathCameraTarget = new THREE.Vector3();
+
+function respawnPosition(owner) {
+  const x = baseLocation.x + (owner === 1 ? 2 : -2);
+  const z = baseLocation.z + baseLayout.halfSize + 5;
+  return new THREE.Vector3(x, terrainHeight(x, z) + playerGroundOffset, z);
+}
+
+function updatePlayerDeaths(delta) {
+  playerDeaths.forEach((death, owner) => {
+    if (!death) return;
+    const partner = owner === 1;
+    const avatar = partner ? splitScreenPartner.avatar : ship;
+    const view = partner ? splitScreenPartner.camera : camera;
+    const { yaw, position } = death;
+    death.elapsed += delta;
+    const fall = THREE.MathUtils.smoothstep(death.elapsed, 0, 0.85);
+    avatar.position.copy(position);
+    avatar.position.y = THREE.MathUtils.lerp(position.y, terrainHeight(position.x, position.z) + 0.43, fall);
+    avatar.rotation.set(Math.sin(fall * Math.PI) * 0.22, yaw, -fall * Math.PI / 2, 'YXZ');
+    view.position.set(position.x + Math.cos(yaw) * 3.2 - Math.sin(yaw) * 4,
+      avatar.position.y + 2.1, position.z - Math.sin(yaw) * 3.2 - Math.cos(yaw) * 4);
+    deathCameraTarget.copy(avatar.position).y += 0.5;
+    view.lookAt(deathCameraTarget);
+    avatar.visible = !partner || isSplitScreenActive();
+    if (death.elapsed < 1.6) return;
+    playerDeaths[owner] = null;
+    const spawn = respawnPosition(owner);
+    const items = partner ? partnerVitals : state;
+    Object.assign(items, { health: 100, healthRecoveryDelay: 0, fallDistance: 0, hurtFlash: 0,
+      hurtCooldown: 2, playerBeamCooldown: 0 });
+    if (partner) {
+      splitScreenPartner.reset(ship.position, state.faceYaw, [spawn.x, spawn.z, Math.PI, 0]);
+      partnerPose.motion = createAstronautMotion();
+      partnerTornadoFlight.reset();
+    } else {
+      restoreDeathPosition({ x: spawn.x, z: spawn.z, yaw: Math.PI });
+      tornadoFlight.reset();
+      setDefaultCameraPerspective();
+    }
+    updateHud();
+  });
+}
+
+function nearbyPlayerGrave(owner) {
+  if (playerDeaths[owner] || (owner === 1 ? partnerVehicles?.mode || partnerOnLift : truckRide || aboardSpacecraft || primaryRidingLift())) return null;
+  const position = owner === 1 ? splitScreenPartner.avatar.position : ship.position;
+  const grave = playerGraves.nearest(owner, position);
+  return grave && position.distanceToSquared(grave.object.position) < 2.8 ** 2 ? grave : null;
+}
+
+const graveItemLimits = { laserLevel: 3, jetpackLevel: 2, scannerLevel: 3, fuelTank: 1, landingStrut: 1,
+  passKey: 1, truckCanister: TRUCK_CANISTER_COUNT, truckBumper: 1 };
+
+function recoverPlayerGrave(owner) {
+  const grave = nearbyPlayerGrave(owner);
+  if (!grave) return false;
+  const items = owner === 1 ? partnerVitals : state;
+  for (const [key, amount] of Object.entries(grave.items)) {
+    if (items.spacecraftRepaired && (key === 'fuelTank' || key === 'landingStrut')) continue;
+    if (state.truckRepaired && (key === 'truckCanister' || key === 'truckBumper')) continue;
+    items[key] = Math.min((items[key] ?? 0) + amount, graveItemLimits[key] ?? Number.MAX_SAFE_INTEGER);
+  }
+  playerGraves.remove(grave);
+  if (owner === 0) syncTruckRepairProps();
+  updateInventoryResources();
+  updateHud();
+  (owner === 1 ? partnerAudio : audio).play('buy');
+  return true;
+}
+graveHint.addEventListener('click', () => recoverPlayerGrave(0));
+
 function updateHud() {
-  document.querySelector('#cors-hud').textContent = `${state.cors} Cors`;
-  healthEl.textContent = String(Math.ceil(state.health));
+  const balance = document.querySelector('#cors-hud');
+  const cors = `${state.cors} Cors`;
+  const health = String(Math.ceil(state.health));
+  const tradeChanged = healthEl.textContent !== health || balance.textContent !== cors;
+  if (tradeChanged && playerTradeWindow()) refreshTradingTerminal();
+  balance.textContent = cors;
+  healthEl.textContent = health;
+  updatePartnerHud();
   healthBar.value = state.health;
   scoreEl.textContent = String(Math.floor(state.score));
   bestEl.textContent = String(state.best);
 }
 
-function updateJetpack(delta, tornadoActive = false) {
-  const thrusting = state.running && state.jetpackActive && !tornadoActive;
-  const targetBurn = thrusting ? 1 : 0;
-  state.jetpackBurn = THREE.MathUtils.damp(state.jetpackBurn, targetBurn, thrusting ? 18 : 10, delta);
-  const controlMagnitude = Math.max(1, Math.hypot(state.depthVelocity, state.steerVelocity));
-  const thrustForward = state.depthVelocity / controlMagnitude;
-  const thrustSideways = -state.steerVelocity / controlMagnitude;
+function updatePartnerHud() {
+  const health = String(Math.ceil(partnerVitals.health));
+  const cors = `${partnerVitals.cors} Cors`;
+  const tradeChanged = partnerHealth.textContent !== health || partnerCors.textContent !== cors;
+  if (tradeChanged && playerTradeWindow(true)) refreshTradingTerminal(true);
+  if (partnerHealth.textContent !== health) partnerHealth.textContent = health;
+  if (partnerCors.textContent !== cors) partnerCors.textContent = cors;
+  partnerHealthBar.value = partnerVitals.health;
+}
 
-  for (const flame of jetpackFlames.children) {
-    const flicker = 0.92 + Math.sin(clock.elapsedTime * 37 + flame.position.x * 19) * 0.05
-      + Math.sin(clock.elapsedTime * 61 + flame.position.x * 31) * 0.03;
-    flame.visible = state.jetpackBurn > 0.025;
-    flame.scale.set(
-      (0.82 + state.jetpackBurn * 0.42 * flicker) * 1.3,
-      (0.82 + state.jetpackBurn * 0.26) * 1.3,
-      0.35 + state.jetpackBurn * 1.15 * flicker,
-    );
+function updatePlayerBeamCooldowns(delta) {
+  state.playerBeamCooldown = Math.max(0, state.playerBeamCooldown - delta);
+  partnerVitals.playerBeamCooldown = Math.max(0, partnerVitals.playerBeamCooldown - delta);
+}
+
+function updateToolCooldowns(delta) {
+  for (const tools of playerTools) {
+    tools.jetpack.advance(delta);
+    tools.laser.advance(delta);
+  }
+}
+
+function updatePlayerDamageFeedback(delta) {
+  state.hurtFlash = Math.max(0, state.hurtFlash - delta * 2.5);
+  partnerVitals.hurtFlash = Math.max(0, partnerVitals.hurtFlash - delta * 2.5);
+  document.querySelector('#app').style.setProperty('--hurt-opacity', state.hurtFlash);
+  splitScreenOverlay.style.setProperty('--partner-hurt-opacity', partnerVitals.hurtFlash);
+}
+
+function animateJetpackExhaust(delta, actorState, flames, nozzles) {
+  const controlMagnitude = Math.max(1, Math.hypot(actorState.depthVelocity, actorState.steerVelocity));
+  const thrustForward = actorState.depthVelocity / controlMagnitude;
+  const thrustSideways = -actorState.steerVelocity / controlMagnitude;
+
+  for (const flame of flames.children) {
+    const drift = Math.sin(clock.elapsedTime * 8.5 + flame.userData.side * 2) * 0.025;
+    flame.visible = actorState.jetpackBurn > 0.025;
+    flame.scale.z = 0.32 + actorState.jetpackBurn * (0.83 + drift);
     // Exhaust points down and opposite the requested horizontal motion. Blend
     // the gimbal rotation so reversing or combining directions stays smooth.
-    if (state.jetpackBurn > 0.025) {
+    if (actorState.jetpackBurn > 0.025) {
       jetpackExhaustDirection.set(-thrustSideways * 0.82 + flame.userData.side * 0.07,
         -1, -thrustForward * 0.9).normalize();
     } else {
@@ -3923,16 +4530,23 @@ function updateJetpack(delta, tornadoActive = false) {
     }
     jetpackTargetRotation.setFromUnitVectors(jetpackRearAxis, jetpackExhaustDirection);
     flame.quaternion.slerp(jetpackTargetRotation, 1 - Math.exp(-8 * delta));
-    const nozzle = jetpackNozzles[flame.userData.side < 0 ? 0 : 1];
+    const nozzle = nozzles[flame.userData.side < 0 ? 0 : 1];
     nozzle.quaternion.copy(flame.quaternion);
     nozzle.localToWorld(jetpackExhaustPoint.set(0, 0, -0.1));
-    flame.position.copy(jetpackFlames.worldToLocal(jetpackExhaustPoint));
-    for (const mesh of [flame.userData.outer, flame.userData.core]) {
-      mesh.material.uniforms.time.value = clock.elapsedTime;
-      mesh.material.uniforms.burn.value = state.jetpackBurn;
-    }
-    flame.userData.glow.intensity = state.jetpackBurn * flicker * 0.7;
+    flame.position.copy(flames.worldToLocal(jetpackExhaustPoint));
+    const uniforms = flame.userData.exhaust.material.uniforms;
+    uniforms.time.value = clock.elapsedTime;
+    uniforms.burn.value = actorState.jetpackBurn;
+    flame.userData.glow.intensity = actorState.jetpackBurn ** 2 * (0.12 + drift * 0.25);
+
   }
+}
+
+function updateJetpack(delta, tornadoActive = false) {
+  const thrusting = primaryTools.jetpack.hold(state.running && state.jetpackActive && !tornadoActive && !playerGraves.holdsEquipment(0));
+  const targetBurn = thrusting ? 1 : 0;
+  state.jetpackBurn = THREE.MathUtils.damp(state.jetpackBurn, targetBurn, thrusting ? 18 : 10, delta);
+  animateJetpackExhaust(delta, state, jetpackFlames, jetpackNozzles);
 
   if (!state.running) {
     state.flightHeight = THREE.MathUtils.damp(state.flightHeight, 0, 8, delta);
@@ -3969,28 +4583,41 @@ const buildingCameraRay = new THREE.Raycaster();
 const buildingCameraOrigin = new THREE.Vector3();
 const buildingCameraDirection = new THREE.Vector3();
 const spacecraftCameraTarget = new THREE.Vector3();
+const jetpackCameraTarget = new THREE.Vector3();
 
-function preventCameraWallClipping() {
-  buildingCameraOrigin.copy(ship.position).y += 1.25;
-  buildingCameraDirection.subVectors(camera.position, buildingCameraOrigin);
+function preventCameraWallClipping(obstacles = buildingAndTruck, view = camera, position = ship.position) {
+  buildingCameraOrigin.copy(position).y += 1.25;
+  buildingCameraDirection.subVectors(view.position, buildingCameraOrigin);
   const distance = buildingCameraDirection.length();
   if (distance < 0.001) return;
   buildingCameraDirection.divideScalar(distance);
   buildingCameraRay.set(buildingCameraOrigin, buildingCameraDirection);
   buildingCameraRay.far = distance + 0.35;
-  planetaryBase.group.updateWorldMatrix(true, true);
-  abandonedBuilding.group.updateWorldMatrix(true, true);
-  watchtower.group.updateWorldMatrix(true, true);
-  const hit = buildingCameraRay.intersectObjects([planetaryBase.group, abandonedBuilding.group, watchtower.group], true)
+  for (const building of obstacles) building.updateWorldMatrix(true, true);
+  const hit = buildingCameraRay.intersectObjects(obstacles, true)
     .find(hit => hit.object.isMesh && !hit.object.material.transparent);
   if (hit) {
     // Leave room for the near plane so it cannot slice through the hull.
-    camera.position.copy(buildingCameraOrigin).addScaledVector(buildingCameraDirection, Math.max(0, hit.distance - 0.35));
+    view.position.copy(buildingCameraOrigin).addScaledVector(buildingCameraDirection, Math.max(0, hit.distance - 0.35));
   }
 }
 
 function setDefaultCameraPerspective() {
   camera.up.set(0, 1, 0);
+  if (truckRide) {
+    const lookingFromSeat = truckRide.phase === 'seated' || truckRide.phase === 'opening-exit';
+    ship.visible = !lookingFromSeat || truckRide.thirdPerson;
+    if (lookingFromSeat) {
+      positionTruckCamera(camera, garage, truckDrive.state, truckRide, terrainHeight,
+        () => preventCameraWallClipping(buildings));
+    } else {
+      camera.position.copy(truckClimbCameraOffset).applyAxisAngle(camera.up, truckDrive.state.yaw).add(garage.entryPath[0]);
+      preventCameraWallClipping(buildings);
+      truckClimbLookTarget.copy(ship.position).y += 0.45;
+      camera.lookAt(truckClimbLookTarget);
+    }
+    return;
+  }
   if (aboardSpacecraft) {
     ship.visible = false;
     if (spacecraftThirdPerson) {
@@ -4016,10 +4643,7 @@ function setDefaultCameraPerspective() {
   state.cameraPitch = THREE.MathUtils.clamp(state.cameraPitch, minimumCameraPitch(), Math.PI / 2);
   // The first-person laser is attached to the camera, outside the hidden body.
   ship.visible = !state.firstPerson;
-  for (const part of bodyRig.headParts) {
-    part.mesh.visible = !state.firstPerson;
-  }
-  if(watchtower.lift.isRiding()&&!state.firstPerson) {
+  if(primaryRidingLift()&&!state.firstPerson) {
     camera.position.set(ship.position.x+6,ship.position.y+3.1,ship.position.z+5);
     camera.lookAt(ship.position.x,ship.position.y+0.6,ship.position.z);
     return;
@@ -4040,27 +4664,60 @@ function setDefaultCameraPerspective() {
   }
   const isStandingStill = isPlayerStandingStill();
   const cameraYaw = isStandingStill ? state.cameraOrbitYaw : state.faceYaw;
-  const followDistance = innerWidth < 720 ? 6 : 5;
+  const inBase = isInsideBaseBuilding();
+  const indoors = inBase || watchtower.inside(ship.position) || garage.inside(ship.position);
+  const flightCamera = indoors ? 0 : THREE.MathUtils.smoothstep(state.flightHeight, 0.3, 3);
+  const cameraDistanceScale = THREE.MathUtils.lerp(1, 1.45, flightCamera);
+  const followDistance = (innerWidth < 720 ? 6 : 5) * cameraDistanceScale;
   // Keep the viewing angle stable when starting or stopping movement.
-  const lookAhead = innerWidth < 720 ? 9 : 10;
+  const lookAhead = (innerWidth < 720 ? 9 : 10) * cameraDistanceScale;
   // Follow the explorer's actual elevation, including dunes, roofs and flight.
-  const height = ship.position.y + (innerWidth < 720 ? 3.25 : 2.8);
+  const height = ship.position.y + (innerWidth < 720 ? 3.25 : 2.8) * cameraDistanceScale;
   const forwardX = Math.sin(cameraYaw);
   const forwardZ = Math.cos(cameraYaw);
-  const indoors = isInsideBaseBuilding() || watchtower.inside(ship.position);
-  const restingPitch = indoors ? -0.32 : -Math.atan2(innerWidth < 720 ? 2.9 : 2.45, followDistance + lookAhead);
-  // Preserve the normal follow view and reach exactly vertical in both directions.
+  const restingPitch = indoors ? -0.32 : -Math.atan2((innerWidth < 720 ? 2.9 : 2.45) * cameraDistanceScale, followDistance + lookAhead);
+  const orbitRadius = followDistance / Math.cos(restingPitch);
+  const targetHeight = height + Math.tan(restingPitch) * followDistance;
+  const lowestCameraHeight = ship.position.y - THREE.MathUtils.lerp(0.55, 4.8, flightCamera);
+  const lowestViewPitch = Math.asin(THREE.MathUtils.clamp((targetHeight - lowestCameraHeight) / orbitRadius, 0, 1));
+  const upwardLookStart = Math.PI / 3;
+  const lowerOrbit = THREE.MathUtils.clamp(state.cameraPitch / upwardLookStart, 0, 1);
+  // On the ground, move below the pack; in flight, orbit directly below the explorer.
   const viewPitch = state.cameraPitch >= 0
-    ? THREE.MathUtils.lerp(restingPitch, Math.PI / 2, state.cameraPitch / (Math.PI / 2))
+    ? THREE.MathUtils.lerp(restingPitch, lowestViewPitch, lowerOrbit)
     : THREE.MathUtils.lerp(restingPitch, -Math.PI / 2, -state.cameraPitch / (Math.PI / 2));
 
-  camera.position.x = ship.position.x - forwardX * followDistance;
-  camera.position.z = ship.position.z - forwardZ * followDistance;
-  camera.position.y = height;
+  // Orbit around the explorer while preserving the resting follow view.
+  const horizontalDistance = Math.cos(viewPitch) * orbitRadius;
+  camera.position.x = ship.position.x - forwardX * horizontalDistance;
+  camera.position.z = ship.position.z - forwardZ * horizontalDistance;
+  backpack.getWorldPosition(jetpackCameraTarget);
+  const underJetpack = THREE.MathUtils.smoothstep(lowerOrbit, 0, 1);
+  const lowerAnchorX = THREE.MathUtils.lerp(jetpackCameraTarget.x, ship.position.x, flightCamera);
+  const lowerAnchorZ = THREE.MathUtils.lerp(jetpackCameraTarget.z, ship.position.z, flightCamera);
+  const jetpackDistance = THREE.MathUtils.lerp(1.2, 0, flightCamera);
+  // Leave viewing room behind the pack so its underside cannot cover the whole screen.
+  camera.position.x = THREE.MathUtils.lerp(camera.position.x, lowerAnchorX - Math.sin(state.faceYaw) * jetpackDistance, underJetpack);
+  camera.position.z = THREE.MathUtils.lerp(camera.position.z, lowerAnchorZ - Math.cos(state.faceYaw) * jetpackDistance, underJetpack);
+  camera.position.y = Math.max(
+    targetHeight - Math.sin(viewPitch) * orbitRadius,
+    terrainHeight(camera.position.x, camera.position.z) + 0.35,
+  );
   if (watchtower.inside(ship.position)) watchtower.positionCamera(ship.position,cameraYaw,camera.position);
-  else if (indoors) positionBaseCamera(ship.position, cameraYaw, camera.position);
+  else if (inBase) positionBaseCamera(ship.position, cameraYaw, camera.position);
   preventCameraWallClipping();
-  camera.rotation.set(viewPitch, cameraYaw + Math.PI, 0, 'YXZ');
+  const jetpackLookOffset = THREE.MathUtils.lerp(0.7, 0, flightCamera);
+  const targetX = THREE.MathUtils.lerp(ship.position.x, lowerAnchorX - Math.sin(state.faceYaw) * jetpackLookOffset, underJetpack);
+  const targetZ = THREE.MathUtils.lerp(ship.position.z, lowerAnchorZ - Math.cos(state.faceYaw) * jetpackLookOffset, underJetpack);
+  const lowerTargetHeight = THREE.MathUtils.lerp(jetpackCameraTarget.y, ship.position.y + 0.4, flightCamera);
+  const targetY = THREE.MathUtils.lerp(targetHeight, lowerTargetHeight, underJetpack);
+  const targetDistance = Math.hypot(targetX - camera.position.x, targetZ - camera.position.z);
+  const actualPitch = Math.atan2(targetY - camera.position.y, targetDistance);
+  const upwardLook = THREE.MathUtils.clamp((state.cameraPitch - upwardLookStart) / (Math.PI / 2 - upwardLookStart), 0, 1);
+  const lookPitch = THREE.MathUtils.lerp(actualPitch, Math.PI / 2, upwardLook);
+  const lookYaw = targetDistance > 0.001
+    ? Math.atan2(targetX - camera.position.x, targetZ - camera.position.z) : cameraYaw;
+  camera.rotation.set(lookPitch, lookYaw + Math.PI, 0, 'YXZ');
 }
 
 function isPlayerStandingStill() {
@@ -4069,7 +4726,7 @@ function isPlayerStandingStill() {
 
 function updateMovementInputs() {
   if (!state.running) return;
-  if (seatedBench || aboardSpacecraft || watchtower.lift.isRiding()) {
+  if (seatedBench || aboardSpacecraft || truckRide || primaryRidingLift() || playerTradeWindow()) {
     state.depthInput = state.steer = 0;
     state.sprinting = state.jetpackActive = false;
     return;
@@ -4078,29 +4735,51 @@ function updateMovementInputs() {
   const backward = activeKeys.has('s') || activeKeys.has('arrowdown');
   const left = activeKeys.has('a') || activeKeys.has('arrowleft');
   const right = activeKeys.has('d') || activeKeys.has('arrowright');
-  const sprint = activeKeys.has('shift');
-  const jetpack = activeKeys.has('space');
+  const jetpack = activeKeys.has('space') || controllerInput.jetpack;
 
   const startingToMove = state.depthInput === 0 && state.steer === 0
-    && (forward || backward || left || right);
+    && (forward || backward || left || right || controllerInput.x || controllerInput.y);
   if (startingToMove && !state.firstPerson) {
     state.faceYaw = state.cameraOrbitYaw;
     ship.rotation.y = state.faceYaw;
   }
-  state.depthInput = THREE.MathUtils.clamp((forward ? 1 : 0) + (backward ? -1 : 0), -1, 1);
-  state.steer = THREE.MathUtils.clamp((right ? 1 : 0) + (left ? -1 : 0), -1, 1);
-  state.sprinting = forward && !backward && sprint;
+  state.depthInput = THREE.MathUtils.clamp((forward ? 1 : 0) + (backward ? -1 : 0) - controllerInput.y, -1, 1);
+  state.steer = THREE.MathUtils.clamp((right ? 1 : 0) + (left ? -1 : 0) + controllerInput.x, -1, 1);
+  state.sprinting = state.depthInput > 0 && sprintEnabled;
+  if (!jetpack) primaryTools.jetpack.release();
   state.jetpackActive = jetpack;
+}
+
+function anyInventoryOpen() {
+  return inventoryWindows.some(({ dialog }) => dialog.open);
+}
+
+function playerTradeWindow(partner = false) {
+  const { buy, sell } = tradingWindows[Number(partner)];
+  return sell.open ? sell : buy.open ? buy : null;
+}
+
+function playerPanel(partner = false) {
+  const { dialog } = inventoryWindows[Number(partner)];
+  return playerTradeWindow(partner) ?? (dialog.open ? dialog : null);
+}
+
+function globalDialog() {
+  return [...document.querySelectorAll('dialog:modal')].at(-1) ?? null;
 }
 
 function moveWithMouse(event) {
   if (screenshotMode) return;
   if (isSleeping) return;
-  if (inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open)) return;
+  if (playerPanel() || globalDialog() || event.target?.closest?.('.trading-window, .inventory-window')) return;
   updateAimFromPointer(event);
   if (!state.running || event.pointerType === 'touch') return;
   const movementX = event.movementX || 0;
   const movementY = event.movementY || 0;
+  if (truckRide) {
+    moveTruckLook(truckRide, movementX, movementY);
+    return;
+  }
   if (aboardSpacecraft) {
     if (!spacecraft.isLanded()) {
       if (!spacecraftExitRequested) spacecraft.steer(-movementX * 0.002, -movementY * 0.0018);
@@ -4131,7 +4810,7 @@ function moveWithMouse(event) {
 }
 
 function setTouchSteer(direction) {
-  if (!state.running) return;
+  if (!state.running || truckRide || playerPanel() || globalDialog()) return;
   state.steer = direction;
 }
 
@@ -4141,6 +4820,7 @@ function updateAimFromPointer() {
 }
 
 function setLaserActive(event, active) {
+  if (playerDeaths[0]) return;
   if (screenshotMode) {
     state.laserActive = false;
     if (active && event.button === 0 && event.target === canvas && state.running) {
@@ -4149,10 +4829,20 @@ function setLaserActive(event, active) {
     }
     return;
   }
-  if (!active && event.type === 'pointercancel') { state.laserActive = false; return; }
+  if (!active) truckLaserFiring = false;
+  if (!active && (event.type === 'pointercancel' || (event.button === 0 && event.pointerType !== 'touch'))) {
+    primaryTools.laser.release();
+    state.laserActive = false;
+    return;
+  }
   if (isSleeping) return;
-  if (inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open)) return;
+  if (playerPanel() || globalDialog() || event.target?.closest?.('.trading-window')) return;
   if (event.button !== 0 || event.pointerType === 'touch') return;
+  if (active && (event.target?.closest?.('.inventory-window[open]') || event.target === partnerTradeHint)) return;
+  if (truckRide) {
+    truckLaserFiring = active && state.running && truckRide.phase === 'seated' && event.target === canvas;
+    return;
+  }
   if (aboardSpacecraft) {
     if (active && event.target !== canvas) return;
     if (active && state.running) captureGameMouse();
@@ -4167,76 +4857,97 @@ function setLaserActive(event, active) {
     captureGameMouse();
   }
   updateAimFromPointer(event);
-  if (!active && state.laserActive && state.firstPerson && handLaser) {
-    handLaser.visibleUntil = performance.now() + 5000;
-  }
-  state.laserActive = active && state.running && !isInsideBaseBuilding() && !watchtower.inside(ship.position);
+  state.laserActive = active && state.running && !isInsideBaseBuilding() && !watchtower.inside(ship.position) && !garage.inside(ship.position);
 
 }
 
-function getScatterPositionAroundPlayer(range = 128, minDistance = 12) {
-  let x = ship.position.x;
-  let z = ship.position.z;
+function scatterOffset(range, atEdge = false) {
+  let x = THREE.MathUtils.randFloatSpread(range * 2);
+  let z = THREE.MathUtils.randFloatSpread(range * 2);
+  if (atEdge) {
+    const edge = THREE.MathUtils.randFloat(range - 4, range);
+    if (Math.abs(x) > Math.abs(z)) x = Math.sign(x) * edge;
+    else z = Math.sign(z) * edge;
+  }
+  return { x, z };
+}
+
+function getScatterPositionAroundPlayer(range, minDistance, origin) {
+  let x = origin.x;
+  let z = origin.z;
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    x = ship.position.x + THREE.MathUtils.randFloatSpread(range * 2);
-    z = ship.position.z + THREE.MathUtils.randFloatSpread(range * 2);
-    if (Math.hypot(x - ship.position.x, z - ship.position.z) >= minDistance) break;
+    const offset = scatterOffset(range);
+    x = origin.x + offset.x;
+    z = origin.z + offset.z;
+    if (Math.hypot(x - origin.x, z - origin.z) >= minDistance) break;
   }
 
   return { x, z };
 }
 
-function placeGroundObjectAroundPlayer(object, yOffset, range = 128, minDistance = 12) {
+function placeGroundObjectAroundPlayer(object, yOffset, range = 128, minDistance = 12, origin = ship.position) {
+  const { x, z } = getScatterPositionAroundPlayer(range, minDistance, origin);
+  moveGroundObject(object, yOffset, x, z);
+}
+
+function moveGroundObject(object, yOffset, x, z) {
   if (object.userData.laserDamage !== undefined) object.userData.laserDamage = 0;
-  if (damagedRock === object) damagedRock = null;
-  const { x, z } = getScatterPositionAroundPlayer(range, minDistance);
+  clearRockProgress(object);
+  positionGroundObject(object, yOffset, x, z);
+}
+
+function positionGroundObject(object, yOffset, x, z) {
   object.position.x = x;
   object.position.z = z;
   const ground = object.userData.groundOffset === undefined ? terrainHeight(x,z) : footprintGroundHeight(x,z);
   object.position.y = ground + (object.userData.groundOffset ?? yOffset);
-}
-
-function recycleGroundObjectAroundPlayer(object, yOffset, range = 136, minDistance = 24) {
-  if (Math.abs(object.position.x - ship.position.x) > range || Math.abs(object.position.z - ship.position.z) > range) {
-    placeGroundObjectAroundPlayer(object, yOffset, range, minDistance);
+  if (object.material === naturalGrassMaterial) {
+    object.userData.grassGrows = hash2(x, z) >= iceCoverageAt(x, z);
+    object.visible = object.userData.grassGrows;
   }
 }
 
+function recycleGroundObjectAroundPlayer(object, yOffset, range, origin = ship.position) {
+  const x = wrapSceneryCoordinate(object.position.x, origin.x, range);
+  const z = wrapSceneryCoordinate(object.position.z, origin.z, range);
+  if (x !== object.position.x || z !== object.position.z) moveGroundObject(object, yOffset, x, z);
+}
+
 const rockCollisionBounds = new THREE.Box3();
-function resolveRockCollisions() {
+function resolveRockCollisions(position = ship.position, flightHeight = state.flightHeight) {
   const playerRadius = 0.38;
   // Repeat once so neighboring rocks cannot push the player into each other.
   for (let pass = 0; pass < 2; pass += 1) {
-    for (const rock of rocks) {
+    for (const rock of [...rocks, ...partnerRocks]) {
       if (!rock.visible) continue;
       const reach = (rock.userData.hitRadius || 1) + playerRadius + 1;
-      if (Math.abs(ship.position.x - rock.position.x) > reach
-          || Math.abs(ship.position.z - rock.position.z) > reach) continue;
+      if (Math.abs(position.x - rock.position.x) > reach
+          || Math.abs(position.z - rock.position.z) > reach) continue;
       rock.updateWorldMatrix(true, true);
       rockCollisionBounds.setFromObject(rock);
-      const feetY = terrainHeight(ship.position.x, ship.position.z) + state.flightHeight;
+      const feetY = terrainHeight(position.x, position.z) + flightHeight;
       if (feetY > rockCollisionBounds.max.y + 0.05 || feetY + 2.2 < rockCollisionBounds.min.y) continue;
-      const closestX = THREE.MathUtils.clamp(ship.position.x, rockCollisionBounds.min.x, rockCollisionBounds.max.x);
-      const closestZ = THREE.MathUtils.clamp(ship.position.z, rockCollisionBounds.min.z, rockCollisionBounds.max.z);
-      const dx = ship.position.x - closestX;
-      const dz = ship.position.z - closestZ;
+      const closestX = THREE.MathUtils.clamp(position.x, rockCollisionBounds.min.x, rockCollisionBounds.max.x);
+      const closestZ = THREE.MathUtils.clamp(position.z, rockCollisionBounds.min.z, rockCollisionBounds.max.z);
+      const dx = position.x - closestX;
+      const dz = position.z - closestZ;
       const distance = Math.hypot(dx, dz);
       if (distance >= playerRadius) continue;
       if (distance > 0.0001) {
-        ship.position.x += dx / distance * (playerRadius - distance);
-        ship.position.z += dz / distance * (playerRadius - distance);
+        position.x += dx / distance * (playerRadius - distance);
+        position.z += dz / distance * (playerRadius - distance);
       } else {
         // Resolve an overlap after spawning or landing using the nearest edge.
         const edges = [
-          { distance: ship.position.x - rockCollisionBounds.min.x, x: rockCollisionBounds.min.x - playerRadius },
-          { distance: rockCollisionBounds.max.x - ship.position.x, x: rockCollisionBounds.max.x + playerRadius },
-          { distance: ship.position.z - rockCollisionBounds.min.z, z: rockCollisionBounds.min.z - playerRadius },
-          { distance: rockCollisionBounds.max.z - ship.position.z, z: rockCollisionBounds.max.z + playerRadius },
+          { distance: position.x - rockCollisionBounds.min.x, x: rockCollisionBounds.min.x - playerRadius },
+          { distance: rockCollisionBounds.max.x - position.x, x: rockCollisionBounds.max.x + playerRadius },
+          { distance: position.z - rockCollisionBounds.min.z, z: rockCollisionBounds.min.z - playerRadius },
+          { distance: rockCollisionBounds.max.z - position.z, z: rockCollisionBounds.max.z + playerRadius },
         ];
         const edge = edges.reduce((nearest, candidate) => candidate.distance < nearest.distance ? candidate : nearest);
-        if (edge.x !== undefined) ship.position.x = edge.x;
-        else ship.position.z = edge.z;
+        if (edge.x !== undefined) position.x = edge.x;
+        else position.z = edge.z;
       }
     }
   }
@@ -4291,6 +5002,7 @@ function resetDustAroundPlayer() {
 }
 
 function updateDust(delta) {
+  dust.material.color.copy(desertDustColor).lerp(iceDustColor, iceCoverageAt(ship.position.x, ship.position.z));
   for (let i = 0; i < dustCount; i += 1) {
     const offset = i * 3;
     dustPositions[offset] += dustDrift[i * 2] * delta * 60;
@@ -4306,10 +5018,10 @@ function updateDust(delta) {
 
 function resetSceneryAroundPlayer() {
   resetDustAroundPlayer();
-  sandworm.reset(ship.position, state.faceYaw, state.crystals >= 5);
+  sandworm.reset(ship.position, state.faceYaw, state.crystals >= 5 || (isSplitScreenActive() && partnerVitals.crystals >= 5));
 
   for (const tuft of grassTufts) {
-    placeGroundObjectAroundPlayer(tuft, 0.015, 100, 3);
+    placeGroundObjectAroundPlayer(tuft, grassPlacement.height, grassPlacement.spawnRange, grassPlacement.minimumDistance);
   }
   for (const hill of hills) {
     placeGroundObjectAroundPlayer(hill, 0.025, 158, 32);
@@ -4318,58 +5030,101 @@ function resetSceneryAroundPlayer() {
     placeGroundObjectAroundPlayer(mountain, 0.02, 940, 520);
   }
   for (const rock of rocks) {
-    if (!rock.userData.isBlueCrystal) placeGroundObjectAroundPlayer(rock, 0.18, 146, 14);
+    if (!rock.userData.isBlueCrystal) {
+      placeGroundObjectAroundPlayer(rock, stonePlacement.height, stonePlacement.spawnRange, stonePlacement.minimumDistance);
+    }
   }
   resetBlueCrystalGroups(ship.position);
-  for (const cloud of clouds) {
-    placeCloudAround(cloud, ship.position.x, ship.position.z, 320);
+  copperMines.update(ship.position, partnerWorldPosition());
+  iceCrystals.update(ship.position, partnerWorldPosition());
+}
+
+function poseAstronautLeg(rig, hip, ankle, foot, bootAngles, actorPelvis = pelvis) {
+  const { base, side } = rig;
+  const knee = solveLimbJoint(hip, ankle, astronautAnatomy.thigh,
+    astronautAnatomy.shin, new THREE.Vector3(side * 0.035, 0, 1));
+  rig.hip.position.copy(hip).y += 0.035;
+  rig.thighRing.position.copy(hip).y -= 0.065;
+  rig.thighRing.quaternion.copy(actorPelvis.quaternion)
+    .multiply(new THREE.Quaternion().setFromEuler(base.thighRingRotation));
+  alignLimb(rig.upperLeg, hip, knee);
+  alignLimb(rig.leg, knee, ankle);
+  rig.knee.position.copy(knee);
+  rig.knee.quaternion.copy(rig.leg.quaternion);
+  const kneeFront = new THREE.Vector3(0, 0, 0.105).applyQuaternion(rig.leg.quaternion);
+  rig.kneePad.position.copy(knee).add(kneeFront);
+  rig.kneePad.quaternion.copy(rig.leg.quaternion);
+  rig.ankleRing.position.copy(ankle);
+  rig.ankleRing.rotation.copy(base.ankleRingRotation);
+  rig.ankleRing.rotation.x += bootAngles.x * 0.7;
+  for (const [mesh, rest] of [[rig.boot, base.bootPosition], [rig.bootSole, base.bootSolePosition]]) {
+    mesh.position.copy(rest).sub(base.bootPosition).applyEuler(bootAngles).add(foot);
+    mesh.rotation.copy(bootAngles);
   }
 }
 
-function updateRunAnimation(delta, movementAmount, movementDirection, sprintAmount) {
-  astronautMotionTime += delta;
+function updateRunAnimation(delta, movementAmount, movementDirection, sprintAmount, impactVelocity = 0) {
+  updateAstronautPose(delta, movementAmount, movementDirection, sprintAmount, impactVelocity, {
+    state, ship, motion: astronautMotion, limbRig, chestRig, headRig, pelvis, waistSeal, upperBody,
+    watchtowerGrounded, sampleTerrain: !seatedBench && !truckRide && !isInsideBaseBuilding()
+      && !abandonedBuilding.inside(ship.position),
+    laserHand: shouldStowLaser() ? null : handLaser?.parent,
+    aimingLaser: state.laserActive || handLaser?.aimHeld,
+  });
+}
+
+function updateAstronautPose(delta, movementAmount, movementDirection, sprintAmount, impactVelocity, actor) {
+  const { state, ship, motion, limbRig, chestRig, headRig, pelvis, waistSeal, upperBody,
+    watchtowerGrounded, sampleTerrain, laserHand, aimingLaser } = actor;
+  motion.motionTime += delta;
   const airbornePose = watchtowerGrounded ? 0 : THREE.MathUtils.smoothstep(state.flightHeight, 0.015, 0.16);
   const flightTarget = Math.max(airbornePose, THREE.MathUtils.clamp(state.jetpackBurn, 0, 1));
-  astronautFlightBlend = THREE.MathUtils.damp(astronautFlightBlend, flightTarget, 8, delta);
-  const flightAmount = astronautFlightBlend;
+  motion.flightBlend = THREE.MathUtils.damp(motion.flightBlend, flightTarget, 8, delta);
+  const flightAmount = motion.flightBlend;
   const flightPoseTarget = sampleAstronautFlight(state.flightHeight, state.flightVelocity, state.jetpackBurn);
-  for (const key of Object.keys(astronautFlightPose)) {
-    astronautFlightPose[key] = THREE.MathUtils.damp(astronautFlightPose[key], flightPoseTarget[key], 7, delta);
+  for (const key of Object.keys(motion.flightPose)) {
+    motion.flightPose[key] = THREE.MathUtils.damp(motion.flightPose[key], flightPoseTarget[key], 7, delta);
   }
-  const flightPose = astronautFlightPose;
+  const flightPose = motion.flightPose;
   const groundedAmount = 1 - flightAmount;
   // A landing bends the knees before the torso settles back over the feet.
   const airborne = watchtowerGrounded ? 0 : state.flightHeight;
-  if (astronautPreviousFlight > 0.025 && airborne <= 0.025) {
-    astronautLandingCompression = Math.min(0.13, 0.035 + astronautFlightBlend * 0.11);
+  if (motion.previousFlight > 0.025 && airborne <= 0.025) {
+    const speed = Math.max(0, -impactVelocity);
+    motion.landingVelocity = Math.min(2.5, 0.45 + speed * 0.22);
   }
-  astronautPreviousFlight = airborne;
-  astronautLandingCompression = THREE.MathUtils.damp(astronautLandingCompression, 0, 9, delta);
-  const acceleration = delta > 0 ? (state.depthVelocity - astronautPreviousForward) / delta : 0;
-  astronautPreviousForward = state.depthVelocity;
-  astronautAccelerationLean = THREE.MathUtils.damp(astronautAccelerationLean,
+  motion.previousFlight = airborne;
+  // The suit compresses after impact and returns without bouncing through its rest pose.
+  const landingDecay = Math.exp(-11 * delta);
+  const landingMomentum = motion.landingVelocity + 11 * motion.landingCompression;
+  motion.landingCompression = (motion.landingCompression + landingMomentum * delta) * landingDecay;
+  motion.landingVelocity = (motion.landingVelocity - 11 * landingMomentum * delta) * landingDecay;
+  const acceleration = delta > 0 ? (state.depthVelocity - motion.previousForward) / delta : 0;
+  motion.previousForward = state.depthVelocity;
+  motion.accelerationLean = THREE.MathUtils.damp(motion.accelerationLean,
     THREE.MathUtils.clamp(acceleration * 0.025, -0.07, 0.09), 7, delta);
   const flightControlLength = Math.max(1, Math.hypot(state.depthVelocity, state.steerVelocity));
-  astronautFlightDirection.x = THREE.MathUtils.damp(astronautFlightDirection.x,
+  motion.flightDirection.x = THREE.MathUtils.damp(motion.flightDirection.x,
     state.depthVelocity / flightControlLength, 6, delta);
-  astronautFlightDirection.y = THREE.MathUtils.damp(astronautFlightDirection.y,
+  motion.flightDirection.y = THREE.MathUtils.damp(motion.flightDirection.y,
     -state.steerVelocity / flightControlLength, 6, delta);
-  const flightForward = astronautFlightDirection.x * flightAmount;
-  const flightSideways = astronautFlightDirection.y * flightAmount;
+  const flightForward = motion.flightDirection.x * flightAmount;
+  const flightSideways = motion.flightDirection.y * flightAmount;
   state.gaitBlend = THREE.MathUtils.damp(state.gaitBlend, movementAmount, 7, delta);
   state.sprintBlend = THREE.MathUtils.damp(state.sprintBlend, sprintAmount, 5, delta);
   sprintAmount = state.sprintBlend;
   const runAmount = state.gaitBlend * groundedAmount;
-  state.runCycle += delta * (4.6 + runAmount * 3.4) * runAmount * (1 + sprintAmount * 0.55);
+  const jogAmount = THREE.MathUtils.smoothstep(runAmount, 0.15, 0.7) * (1 - sprintAmount);
+  state.runCycle += delta * (4.6 + runAmount * 3.4 + jogAmount * 2.6) * runAmount * (1 + sprintAmount * 0.55);
 
   const phase = state.runCycle;
   const sway = Math.sin(phase) * runAmount;
   const idle = (1 - runAmount) * groundedAmount;
-  const breath = Math.sin(astronautMotionTime * 1.65);
-  const weightShift = Math.sin(astronautMotionTime * 0.75) * idle;
-  const bob = Math.cos(phase * 2 - 0.4) * runAmount * 0.009;
-  const lean = sprintAmount * runAmount;
-  const lateralMotion = THREE.MathUtils.lerp(1, 0.2, sprintAmount);
+  const breath = Math.sin(motion.motionTime * 1.65);
+  const weightShift = Math.sin(motion.motionTime * 0.75) * idle;
+  const bob = Math.cos(phase * 2 - 0.4) * runAmount * (0.009 + jogAmount * 0.003);
+  const lean = (sprintAmount + jogAmount * 0.12) * runAmount;
+  const lateralMotion = THREE.MathUtils.lerp(1, 0.2, sprintAmount) * (1 - jogAmount * 0.3);
   const steering = THREE.MathUtils.clamp(state.steerVelocity, -1, 1);
   const pelvisSway = sway * 0.024 * lateralMotion + weightShift * 0.009;
 
@@ -4377,28 +5132,28 @@ function updateRunAnimation(delta, movementAmount, movementDirection, sprintAmou
   chestRig.position.x += sway * 0.012 * lateralMotion + weightShift * 0.006;
   chestRig.position.y += bob + breath * 0.006 * idle;
   chestRig.position.z += lean * 0.08 + flightForward * 0.045;
-  chestRig.rotation.set(lean * 0.16 + astronautAccelerationLean * groundedAmount + flightAmount * 0.015 + flightForward * 0.12 + breath * idle * 0.006,
+  chestRig.rotation.set(lean * 0.125 + motion.accelerationLean * groundedAmount + flightAmount * 0.015 + flightForward * 0.12 + breath * idle * 0.006,
     -Math.sin(phase + 0.2) * runAmount * 0.11 + flightSideways * 0.055,
     (steering * 0.045 * groundedAmount - sway * 0.06) * lateralMotion
       + weightShift * 0.012 - flightSideways * 0.07);
   chestRig.scale.set(1 + breath * idle * 0.0025, 1, 1 + breath * idle * 0.004);
   // Turn the complete helmet around its neck pivot. Looking, gait and a little
   // delayed follow-through give the head motion of its own, with no camera bob.
-  const yawChange = Math.atan2(Math.sin(state.faceYaw - astronautPreviousYaw),
-    Math.cos(state.faceYaw - astronautPreviousYaw));
+  const yawChange = Math.atan2(Math.sin(state.faceYaw - motion.previousYaw),
+    Math.cos(state.faceYaw - motion.previousYaw));
   const turnRate = delta > 0 ? THREE.MathUtils.clamp(yawChange / delta, -2.5, 2.5) : 0;
-  astronautPreviousYaw = state.faceYaw;
+  motion.previousYaw = state.faceYaw;
   const lookYaw = state.cameraOrbitYaw - state.faceYaw;
   const headPitch = -state.cameraPitch * 0.52 - chestRig.rotation.x * 0.55
     + Math.sin(phase * 2 - 0.5) * runAmount * 0.018
-    + Math.sin(astronautMotionTime * 1.1) * idle * 0.025;
+    + Math.sin(motion.motionTime * 1.1) * idle * 0.025;
   const headYaw = Math.sin(lookYaw) * 0.65 + turnRate * 0.08 + steering * 0.1 * groundedAmount + flightSideways * 0.15
     - chestRig.rotation.y * 0.4 + Math.sin(phase - 0.35) * runAmount * 0.045
-    + (Math.sin(astronautMotionTime * 0.55) * 0.075
-      + Math.sin(astronautMotionTime * 0.91) * 0.025) * idle;
+    + (Math.sin(motion.motionTime * 0.55) * 0.075
+      + Math.sin(motion.motionTime * 0.91) * 0.025) * idle;
   const headRoll = -chestRig.rotation.z * 0.45
-    + Math.sin(phase - 0.6) * runAmount * 0.04 * lateralMotion
-    + Math.sin(astronautMotionTime * 0.8) * idle * 0.018;
+    + Math.sin(phase - 0.6) * runAmount * (0.069 - jogAmount * 0.015) * lateralMotion
+    + Math.sin(motion.motionTime * 0.8) * idle * 0.018;
   headRig.rotation.x = THREE.MathUtils.damp(headRig.rotation.x, THREE.MathUtils.clamp(headPitch, -0.46, 0.4), 8, delta);
   headRig.rotation.y = THREE.MathUtils.damp(headRig.rotation.y, THREE.MathUtils.clamp(headYaw, -0.78, 0.78), 6, delta);
   headRig.rotation.z = THREE.MathUtils.damp(headRig.rotation.z, THREE.MathUtils.clamp(headRoll, -0.13, 0.13), 8, delta);
@@ -4413,14 +5168,25 @@ function updateRunAnimation(delta, movementAmount, movementDirection, sprintAmou
   const inputLength = Math.hypot(state.depthVelocity, state.steerVelocity);
   // Retain the last direction at rest, so braking does not snap both feet forward.
   if (inputLength > 0.01) {
-    astronautGroundDirection.x = THREE.MathUtils.damp(astronautGroundDirection.x,
+    motion.groundDirection.x = THREE.MathUtils.damp(motion.groundDirection.x,
       state.depthVelocity / inputLength, 12, delta);
-    astronautGroundDirection.y = THREE.MathUtils.damp(astronautGroundDirection.y,
+    motion.groundDirection.y = THREE.MathUtils.damp(motion.groundDirection.y,
       -state.steerVelocity / inputLength, 12, delta);
   }
-  const forward = astronautGroundDirection.x;
-  const sideways = astronautGroundDirection.y;
-  let pelvisDrop = -astronautLandingCompression * groundedAmount;
+  const forward = motion.groundDirection.x;
+  const sideways = motion.groundDirection.y;
+  // Absorb weight through the supporting knee rather than rocking the torso.
+  const supportCompression = Math.max(...limbRig.map(({ side }) => {
+    const step = sampleAstronautStep(phase + (side < 0 ? 0 : Math.PI), runAmount, sprintAmount);
+    const cycle = (((phase + (side < 0 ? 0 : Math.PI)) / (Math.PI * 2)) % 1 + 1) % 1;
+    return step.swinging ? 0 : Math.sin(cycle / step.stance * Math.PI) ** 2;
+  }));
+  let pelvisDrop = -motion.landingCompression * groundedAmount
+    - supportCompression * jogAmount * runAmount * 0.018;
+  const sampleGround = groundedAmount > 0.4 && !watchtowerGrounded && sampleTerrain;
+  const groundScale = ship.scale.y;
+  const directionX = Math.sin(state.faceYaw), directionZ = Math.cos(state.faceYaw);
+  const groundHeight = sampleGround ? terrainHeight(ship.position.x, ship.position.z) : 0;
   const poses = limbRig.map(rig => {
     const { base, side } = rig;
     const legPhase = phase + (side < 0 ? 0 : Math.PI);
@@ -4430,57 +5196,55 @@ function updateRunAnimation(delta, movementAmount, movementDirection, sprintAmou
       base.bootPosition.y + step.lift,
       base.bootPosition.z + forward * step.travel);
     const flyingFoot = base.bootPosition.clone().add(new THREE.Vector3(
-      side * (0.025 + Math.abs(astronautFlightDirection.y) * 0.035) - astronautFlightDirection.y * 0.065,
-      flightPose.tuck + Math.max(0, astronautFlightDirection.x) * 0.07,
-      -flightPose.trail - astronautFlightDirection.x * 0.22 + side * astronautFlightDirection.y * 0.06));
+      side * (0.025 + Math.abs(motion.flightDirection.y) * 0.035) - motion.flightDirection.y * 0.065,
+      flightPose.tuck + Math.max(0, motion.flightDirection.x) * 0.07,
+      -flightPose.trail - motion.flightDirection.x * 0.22 + side * motion.flightDirection.y * 0.06));
+    let groundPitch = 0;
+    if (sampleGround) {
+      const x = ship.position.x + (foot.x * directionZ + foot.z * directionX) * groundScale;
+      const z = ship.position.z + (foot.z * directionZ - foot.x * directionX) * groundScale;
+      const toe = terrainHeight(x + directionX * 0.15, z + directionZ * 0.15);
+      const heel = terrainHeight(x - directionX * 0.15, z - directionZ * 0.15);
+      foot.y += THREE.MathUtils.clamp(((toe + heel) * 0.5 - groundHeight) / groundScale, -0.16, 0.18);
+      groundPitch = THREE.MathUtils.clamp(Math.atan2(heel - toe, 0.3), -0.30, 0.30);
+    }
     foot.lerp(flyingFoot, flightAmount);
+    const footRoll = (step.roll * forward + groundPitch * (1 - step.lift)) * groundedAmount
+      - flightAmount * (0.10 + flightPose.thrust * 0.10) + flightForward * 0.25;
+    const bootAngles = new THREE.Euler(footRoll,
+      side * 0.08 * groundedAmount,
+      sideways * step.roll * groundedAmount - flightSideways * 0.14
+        + side * Math.abs(flightSideways) * 0.05);
     const hip = base.hipPosition.clone();
     hip.y -= 0.035;
     hip.x += pelvisSway - flightSideways * 0.025;
     hip.z += side * sway * 0.023 - flightForward * 0.06;
-    const ankle = foot.clone().add(new THREE.Vector3(0, 0.055, -0.045));
+    const ankle = new THREE.Vector3(0, 0.055, -0.045).applyEuler(bootAngles).add(foot);
     // Reserve a little knee flex even when the leg reaches its longest stride.
     const reachLimit = astronautAnatomy.thigh + astronautAnatomy.shin - 0.02;
     const horizontal = (ankle.x - hip.x) ** 2 + (ankle.z - hip.z) ** 2;
     const allowance = ankle.y + Math.sqrt(Math.max(0, reachLimit ** 2 - horizontal)) - hip.y;
     pelvisDrop = smoothMinimum(pelvisDrop, smoothMinimum(0, allowance));
-    return { rig, legPhase, step, hip, ankle, foot };
+    return { rig, legPhase, step, hip, ankle, foot, bootAngles };
   });
   upperBody.position.set(0, pelvisDrop, 0);
 
-  for (const { rig, legPhase, step, hip, ankle, foot } of poses) {
+  for (const { rig, legPhase, step, hip, ankle, foot, bootAngles } of poses) {
     const { base, side } = rig;
     hip.y += pelvisDrop;
-    const knee = solveLimbJoint(hip, ankle, astronautAnatomy.thigh,
-      astronautAnatomy.shin, new THREE.Vector3(side * 0.035, 0, 1));
-    rig.hip.position.copy(hip).y += 0.035;
-    rig.thighRing.position.copy(hip).y -= 0.065;
-    rig.thighRing.quaternion.copy(pelvis.quaternion)
-      .multiply(new THREE.Quaternion().setFromEuler(base.thighRingRotation));
-    alignLimb(rig.upperLeg, hip, knee);
-    alignLimb(rig.leg, knee, ankle);
-    rig.knee.position.copy(knee);
-    rig.knee.quaternion.copy(rig.leg.quaternion);
-    const kneeFront = new THREE.Vector3(0, 0, 0.105).applyQuaternion(rig.leg.quaternion);
-    rig.kneePad.position.copy(knee).add(kneeFront);
-    rig.kneePad.quaternion.copy(rig.leg.quaternion);
-    rig.ankleRing.position.copy(ankle);
-    rig.ankleRing.rotation.copy(base.ankleRingRotation);
-    const footRoll = step.roll * forward * groundedAmount - flightAmount * (0.10 + flightPose.thrust * 0.10) + flightForward * 0.25;
-    rig.ankleRing.rotation.x += footRoll * 0.7;
-    for (const [mesh, rest] of [[rig.boot, base.bootPosition], [rig.bootSole, base.bootSolePosition]]) {
-      mesh.position.copy(foot).add(rest.clone().sub(base.bootPosition));
-      mesh.rotation.set(footRoll, 0, sideways * step.roll * groundedAmount - flightSideways * 0.14
-        + side * Math.abs(flightSideways) * 0.05);
-    }
+    poseAstronautLeg(rig, hip, ankle, foot, bootAngles, pelvis);
 
-    rig.handGrip = THREE.MathUtils.damp(rig.handGrip, sprintAmount * runAmount, 10, delta);
+    const holdingLaser=laserHand === rig.glove;
+    rig.handGrip = THREE.MathUtils.damp(rig.handGrip, holdingLaser?0.85:Math.max(sprintAmount,jogAmount*0.25)*runAmount, 10, delta);
     poseAstronautHand(rig, rig.handGrip);
-    const aiming = state.laserActive && handLaser?.parent === rig.glove;
+    const aiming = aimingLaser && holdingLaser;
     const swingAmount = runAmount * (aiming ? 0.25 : 1);
     // Arms lag behind the foot's sharper push-off and return, keeping a
     // smaller counter-swing even at sprint cadence.
-    const armTarget = -step.travel * forward * (aiming ? 0.25 : 1) * (0.65 + sprintAmount * 0.10);
+    const walkingArm = -step.travel * (0.65 + sprintAmount * 0.10);
+    const joggingArm = -Math.cos(legPhase - 0.2) * 0.17 * runAmount;
+    const armTarget = THREE.MathUtils.lerp(walkingArm, joggingArm, jogAmount)
+      * forward * (aiming ? 0.25 : 1);
     rig.armSwing = THREE.MathUtils.damp(rig.armSwing ?? 0, armTarget, 9, delta);
     rig.armSideSwing = THREE.MathUtils.damp(rig.armSideSwing ?? 0, -step.travel * sideways * 0.20, 9, delta);
     const armSwing = rig.armSwing;
@@ -4490,9 +5254,9 @@ function updateRunAnimation(delta, movementAmount, movementDirection, sprintAmou
     hand.x += side * (0.01 + Math.cos(legPhase + 0.4) * swingAmount * 0.008
       + flightAmount * flightPose.armSpread - Math.max(0, flightForward) * 0.045 + Math.abs(flightSideways) * 0.06)
       - flightSideways * 0.04 + rig.armSideSwing;
-    hand.y += 0.045 + Math.max(0, armSwing) * 0.16 + lean * 0.22
+    hand.y += 0.045 + Math.max(0, armSwing) * 0.16 + lean * 0.22 + jogAmount * runAmount * 0.18
       + flightAmount * 0.09 + Math.max(0, flightForward) * 0.08 + side * flightSideways * 0.1;
-    hand.z += 0.025 + lean * 0.10 + armSwing - flightAmount * 0.06 - flightForward * 0.16 + side * flightSideways * 0.1;
+    hand.z += 0.025 + lean * 0.10 + jogAmount * runAmount * 0.06 + armSwing - flightAmount * 0.06 - flightForward * 0.16 + side * flightSideways * 0.1;
     // Transform both arm targets with the chest, then solve their joints once.
     for (const [target, rest] of [[rig.shoulder.position, shoulder], [rig.glove.position, hand]]) {
       target.copy(rest).sub(chestRestPosition).applyQuaternion(chestRig.quaternion)
@@ -4508,24 +5272,43 @@ function updateRunAnimation(delta, movementAmount, movementDirection, sprintAmou
   }
 }
 
-function applyAstronautLean(weightSettle, gaitSway) {
+function applyAstronautLean(weightSettle, gaitSway, actorState = state, avatar = ship, motion = astronautMotion) {
   // Keep the sprint lean forward and bank only gently into steering.
-  const sprint = state.sprintBlend;
+  const sprint = actorState.sprintBlend;
   const rollLimit = THREE.MathUtils.lerp(0.16, 0.04, sprint);
   const groundRoll = THREE.MathUtils.clamp(
-    -state.steerVelocity * THREE.MathUtils.lerp(0.09, 0.025, sprint)
+    -actorState.steerVelocity * THREE.MathUtils.lerp(0.09, 0.025, sprint)
       - gaitSway * 0.4 * (1 - sprint), -rollLimit, rollLimit);
-  const groundPitch = astronautAccelerationLean * 0.45
-    + THREE.MathUtils.clamp(state.depthVelocity * (0.075 + sprint * 0.035), -0.09, 0.16)
+  const groundPitch = motion.accelerationLean * 0.45
+    + THREE.MathUtils.clamp(actorState.depthVelocity * (0.075 + sprint * 0.035), -0.09, 0.16)
       - weightSettle * 0.8 * (1 - sprint * 0.5);
-  ship.rotation.z = THREE.MathUtils.lerp(groundRoll, -astronautFlightDirection.y * 0.28, astronautFlightBlend);
-  ship.rotation.x = THREE.MathUtils.lerp(groundPitch, (astronautFlightDirection.x * 0.24 - astronautFlightPose.thrust * 0.045
-    + astronautFlightPose.landing * 0.08), astronautFlightBlend);
+  avatar.rotation.z = THREE.MathUtils.lerp(groundRoll, -motion.flightDirection.y * 0.28, motion.flightBlend);
+  avatar.rotation.x = THREE.MathUtils.lerp(groundPitch, (motion.flightDirection.x * 0.24 - motion.flightPose.thrust * 0.045
+    + motion.flightPose.landing * 0.08), motion.flightBlend);
 }
 
 function dampAngle(current, target, lambda, delta) {
   const angleDelta = Math.atan2(Math.sin(target - current), Math.cos(target - current));
   return current + angleDelta * (1 - Math.exp(-lambda * delta));
+}
+
+function updateWorldSandworm(delta, sheltered) {
+  const partner = isSplitScreenActive() ? splitScreenPartner.avatar : null;
+  const followPartner = isInIceBiome(ship.position) && partner && !isInIceBiome(partner.position);
+  const explorer = followPartner ? partner : ship;
+  const yaw = followPartner ? partner.rotation.y : state.faceYaw;
+  const position = explorer.position;
+  const dayElapsed = ((pausedAt ?? performance.now()) - dayStartedAt) / 1000;
+  if (!state.curseLifted) sandworm.updateDawn(dayElapsed, dayDuration, position, yaw);
+  const shelteredTarget = followPartner
+    ? Boolean(partnerVehicles?.mode || partnerOnLift || watchtower.inside(position) || garage.inside(position)
+      || partnerVehicles?.garage.inside(position)
+      || (planetaryBase.inside(position) && position.y < baseLocation.ground + baseLayout.height)
+      || (abandonedBuilding.inside(position) && position.y < abandonedLocation.ground + 6.9))
+    : sheltered;
+  const contact = sandworm.update(delta, position, yaw, shelteredTarget, alienWildlife.getPreyTargets(), !followPartner);
+  feedSandworm();
+  return contact;
 }
 
 function updateGame(delta) {
@@ -4536,14 +5319,31 @@ function updateGame(delta) {
     return;
   }
 
+  if (playerDeaths[0]) {
+    updateNearbyScenery(delta);
+    updateRockFragments(delta);
+    return;
+  }
+
   updateHealthRecovery(state, delta);
-  if(watchtower.lift.isRiding()) {
+  garage.updateTruckDoor(delta);
+  if (truckRide) {
+    primaryTools.jetpack.release();
+    updateTruckRide(delta);
+    updateWorldSandworm(delta, true);
+    updateNearbyScenery(delta);
+    updateHud();
+    return;
+  }
+  if(primaryRidingLift()) {
+    primaryTools.jetpack.release();
     watchtower.lift.carry(ship.position);
     state.flightHeight=ship.position.y-playerGroundOffset-terrainHeight(ship.position.x,ship.position.z);
     state.flightVelocity=state.fallDistance=state.depthVelocity=state.steerVelocity=0;
     state.jetpackActive=state.laserActive=false;
     watchtowerGrounded=true;
     updateRunAnimation(delta,0,1,0);ship.rotation.set(0,state.faceYaw,0);updateHud();
+    updateNearbyScenery(delta);
     return;
   }
 
@@ -4577,15 +5377,16 @@ function updateGame(delta) {
   const previousFlightHeight = state.flightHeight;
   watchtowerGrounded = !state.jetpackActive && watchtower.supports(ship.position);
   previousSpacecraftPosition.copy(ship.position);
-  const shelteredFromStorm = aboardSpacecraft || watchtower.lift.isRiding() || isInsideBaseBuilding() || watchtower.inside(ship.position)
+  const shelteredFromStorm = aboardSpacecraft || primaryRidingLift() || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
     || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9);
-  const tornadoActive = tornadoFlight.update(delta, state, ship.position, sandstorm.getTornadoes(), shelteredFromStorm);
+  const tornadoActive = tornadoFlight.update(delta, state, ship.position, sandstorm.getTornadoes(),
+    shelteredFromStorm || isInIceBiome(ship.position));
   if (tornadoActive && seatedBench) seatedBench = null;
   let impactVelocity = 0;
   if (!aboardSpacecraft) {
     impactVelocity = updateJetpack(delta, tornadoActive);
-    updateRunAnimation(delta, movementAmount, movementDirection, sprintAmount);
-  }
+    updateRunAnimation(delta, movementAmount, movementDirection, sprintAmount, impactVelocity);
+  } else primaryTools.jetpack.release();
   if (seatedBench) applySeatedPose();
 
   state.elapsed += isMoving ? delta : 0;
@@ -4598,7 +5399,9 @@ function updateGame(delta) {
   const forwardZ = Math.cos(state.faceYaw);
   const rightX = Math.sin(state.faceYaw - Math.PI / 2);
   const rightZ = Math.cos(state.faceYaw - Math.PI / 2);
-  const forwardSpeed = playerMovement.depthSpeed * (1 + sprintAmount * (playerMovement.sprintMultiplier - 1));
+  // Use the same smooth sprint transition for controller movement and posture.
+  const movementSprint = controllerUsing ? state.sprintBlend : sprintAmount;
+  const forwardSpeed = playerMovement.depthSpeed * (1 + movementSprint * (playerMovement.sprintMultiplier - 1));
   const moveX = forwardX * state.depthVelocity * forwardSpeed + rightX * state.steerVelocity * playerMovement.lateralSpeed;
   const moveZ = forwardZ * state.depthVelocity * forwardSpeed + rightZ * state.steerVelocity * playerMovement.lateralSpeed;
 
@@ -4607,28 +5410,10 @@ function updateGame(delta) {
   // Resolve contact after flight movement, using the explorer's current height.
   ship.position.y = terrainHeight(ship.position.x, ship.position.z) + playerGroundOffset + state.flightHeight;
   state.hurtCooldown = Math.max(0, state.hurtCooldown - delta);
-  state.hurtFlash = Math.max(0, state.hurtFlash - delta * 2.5);
-  const dayElapsed = ((pausedAt ?? performance.now()) - dayStartedAt) / 1000;
-  if (!state.curseLifted) sandworm.updateDawn(dayElapsed, dayDuration, ship.position, state.faceYaw);
-  const shelteredFromWorm = aboardSpacecraft || watchtower.lift.isRiding() || isInsideBaseBuilding() || watchtower.inside(ship.position)
+  const shelteredFromWorm = aboardSpacecraft || primaryRidingLift() || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
     || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9);
-  const wormContact = sandworm.update(delta, ship.position, state.faceYaw, shelteredFromWorm);
-  if (!shelteredFromWorm && wormContact === 'mouth') {
-    state.health = 0;
-    gameOver('Der Sandwurm hat dich mit seinem Maul erwischt.');
-    return;
-  }
-  if (!shelteredFromWorm && wormContact === 'body' && state.hurtCooldown === 0) {
-    audio.play('hurt');
-    damageHealth(state, 50);
-    state.hurtCooldown = 1.2;
-    state.hurtFlash = 0.65;
-    if (state.health === 0) {
-      gameOver('Du wurdest vom Sandwurm tödlich verletzt.');
-      return;
-    }
-  }
-  document.querySelector('#app').style.setProperty('--hurt-opacity', state.hurtFlash);
+  const wormContact = updateWorldSandworm(delta, shelteredFromWorm);
+  if (applyWormContact(wormContact)) return;
   clearBaseApproach();
   resolveMountainCollisions();
   resolveRockCollisions();
@@ -4637,8 +5422,13 @@ function updateGame(delta) {
   const unresolvedFlightHeight = state.flightHeight;
   let limitedFlight = seatedBench ? 0 : planetaryBase.resolve(ship.position, state.flightHeight, previousFlightHeight);
   limitedFlight = abandonedBuilding.resolve(ship.position, limitedFlight, previousFlightHeight, state.abandonedUnlocked >= 1);
+  if (!aboardSpacecraft) limitedFlight = garage.resolve(ship.position, limitedFlight, previousSpacecraftPosition);
   limitedFlight = watchtower.resolve(ship.position,limitedFlight,previousFlightHeight,previousSpacecraftPosition);
   if (!aboardSpacecraft) limitedFlight = spacecraft.resolve(ship.position, limitedFlight, previousSpacecraftPosition);
+  if (!aboardSpacecraft && isSplitScreenActive() && partnerVehicles) {
+    limitedFlight = partnerVehicles.garage.resolve(ship.position, limitedFlight, previousSpacecraftPosition);
+    limitedFlight = partnerVehicles.spacecraft.resolve(ship.position, limitedFlight, previousSpacecraftPosition);
+  }
   if (limitedFlight < state.flightHeight) state.flightVelocity = Math.min(0, state.flightVelocity);
   else if (limitedFlight > state.flightHeight) state.flightVelocity = Math.max(0, state.flightVelocity);
   state.flightHeight = limitedFlight;
@@ -4671,9 +5461,14 @@ function updateGame(delta) {
   const groundedMovement = state.flightHeight <= 0.02 || watchtowerGrounded ? movementAmount : 0;
   const leftStep = sampleAstronautStep(state.runCycle, groundedMovement, state.sprintBlend);
   const rightStep = sampleAstronautStep(state.runCycle + Math.PI, groundedMovement, state.sprintBlend);
-  const runningFloat = Math.min(leftStep.lift, rightStep.lift) * state.sprintBlend * 0.35;
-  const stepBob = (1 - Math.cos(state.runCycle * 2)) * groundedMovement * 0.012 + runningFloat;
-  const weightSettle = Math.max(0, -Math.cos(state.runCycle * 2)) * groundedMovement * 0.026;
+  const runningFloat = Math.min(leftStep.lift, rightStep.lift) * THREE.MathUtils.lerp(0.18, 0.35, state.sprintBlend);
+  const jogBlend = THREE.MathUtils.smoothstep(groundedMovement, 0.15, 0.7) * (1 - state.sprintBlend);
+  const contactWave = Math.cos(state.runCycle * 2 - leftStep.stance * Math.PI * 2);
+  // Lowest at mid-stance, highest during the short airborne interval.
+  const stepBob = THREE.MathUtils.lerp((1 - Math.cos(state.runCycle * 2)) * 0.012,
+    (1 - contactWave) * 0.018, jogBlend) * groundedMovement + runningFloat;
+  const weightSettle = THREE.MathUtils.lerp(Math.max(0, -Math.cos(state.runCycle * 2)) * 0.026,
+    Math.max(0, contactWave) * 0.022, jogBlend) * groundedMovement;
   const gaitSway = Math.sin(state.runCycle) * groundedMovement * 0.04;
   ship.position.y = terrainHeight(ship.position.x, ship.position.z) + playerGroundOffset + state.flightHeight + stepBob - weightSettle;
   ship.rotation.y = state.faceYaw;
@@ -4691,14 +5486,21 @@ function updateGame(delta) {
     emitStepEffects(movementAmount);
   }
 
-  updateTerrainAroundPlayer();
+  updateNearbyScenery(delta);
+  updateHud();
+}
+
+function updateNearbyScenery(delta) {
+  updateTerrainAroundPlayer(1);
+  copperMines.update(ship.position, partnerWorldPosition());
+  iceCrystals.update(ship.position, partnerWorldPosition());
 
   updateDust(delta);
   updateFootEffects(delta);
   updateRockFragments(delta);
 
   for (const tuft of grassTufts) {
-    recycleGroundObjectAroundPlayer(tuft, 0.015, 110);
+    recycleGroundObjectAroundPlayer(tuft, grassPlacement.height, grassPlacement.streamRange);
   }
 
   for (const hill of hills) {
@@ -4706,100 +5508,573 @@ function updateGame(delta) {
   }
 
   for (const mountain of mountains) {
-    recycleGroundObjectAroundPlayer(mountain, 0.02, 1040, 520);
+    recycleGroundObjectAroundPlayer(mountain, 0.02, 1040);
   }
 
   for (const rock of rocks) {
-    if (!rock.userData.isBlueCrystal) recycleGroundObjectAroundPlayer(rock, 0.18, 152);
+    if (!rock.userData.isBlueCrystal) recycleGroundObjectAroundPlayer(rock, stonePlacement.height, stonePlacement.streamRange);
   }
-  for (const cluster of blueCrystalGroups) {
-    if (!cluster.placed || Math.abs(cluster.x - ship.position.x) > 152 || Math.abs(cluster.z - ship.position.z) > 152
-      || cluster.members.every(crystal => !crystal.visible)) placeBlueCrystalGroup(cluster, ship.position, 146, 36);
-  }
+  updateBlueCrystalGroups(blueCrystalGroups, ship.position);
+}
 
-  for (const cloud of clouds) {
-    cloud.position.x += delta * (0.12 + cloud.userData.speedFactor * 3);
-    if (Math.abs(cloud.position.x - ship.position.x) > 350 || Math.abs(cloud.position.z - ship.position.z) > 350) {
-      placeCloudAround(cloud, ship.position.x, ship.position.z, 320);
+function updateBlueCrystalGroups(groups, position) {
+  for (const cluster of groups) {
+    const distance = Math.max(Math.abs(cluster.x - position.x), Math.abs(cluster.z - position.z));
+    if (!cluster.placed || distance > 152 || cluster.members.every(crystal => crystal.userData.depleted)) {
+      const entering = cluster.placed && distance < 304;
+      placeBlueCrystalGroup(cluster, position, entering ? 152 : 146, 32, entering);
     }
   }
-
-  updateHud();
 }
 
 function updateCameraDrawDistance() {
-  updateBuildingVisibility(camera.position);
+  updateBuildingVisibility(camera.position, isSplitScreenActive() ? splitScreenPartner.camera.position : undefined);
+  alienWildlife.updateDetail(camera.position);
   const far=cameraDrawDistance(camera.position.y-terrainHeight(camera.position.x,camera.position.z));
   if (camera.far!==far) { camera.far=far; camera.updateProjectionMatrix(); }
+}
+
+function isSplitScreenActive() {
+  return splitScreenEnabled && state.running;
+}
+
+function partnerWorldPosition() {
+  return isSplitScreenActive() ? splitScreenPartner.avatar.position : undefined;
+}
+
+function placePartnerRock(rock, position) {
+  if (rock.userData.isCrystal) {
+    const offset = scatterOffset(56, true);
+    moveGroundObject(rock, stonePlacement.height, position.x + offset.x, position.z + offset.z);
+  } else {
+    placeGroundObjectAroundPlayer(rock, stonePlacement.height, stonePlacement.spawnRange, stonePlacement.minimumDistance, position);
+  }
+}
+
+function createPartnerRocks(position) {
+  for (const original of rocks) {
+    if (original.userData.isBlueCrystal) continue;
+    const rock = original.clone();
+    rock.userData.partnerScenery = true;
+    placePartnerRock(rock, position);
+    world.add(rock);
+    partnerRocks.push(rock);
+  }
+  for (const cluster of blueCrystalGroups) {
+    const members = cluster.members.map(original => {
+      const crystal = original.clone();
+      crystal.visible = false;
+      crystal.userData.depleted = false;
+      world.add(crystal);
+      partnerRocks.push(crystal);
+      return crystal;
+    });
+    partnerBlueCrystalGroups.push({ x: 0, z: 0, placed: false, members });
+  }
+}
+
+function updatePartnerRocks() {
+  const position = partnerWorldPosition();
+  if (!position || Math.hypot(position.x - ship.position.x, position.z - ship.position.z) <= 150) {
+    for (const rock of partnerRocks) rock.visible = false;
+    return;
+  }
+  if (!partnerRocks.length) createPartnerRocks(position);
+  for (const rock of partnerRocks) {
+    if (rock.userData.isBlueCrystal) continue;
+    rock.visible = true;
+    if (rock.userData.isCrystal) {
+      if (Math.max(Math.abs(rock.position.x - position.x), Math.abs(rock.position.z - position.z)) > stonePlacement.streamRange) placePartnerRock(rock, position);
+    } else recycleGroundObjectAroundPlayer(rock, stonePlacement.height, stonePlacement.streamRange, position);
+  }
+  updateBlueCrystalGroups(partnerBlueCrystalGroups, position);
+  for (const cluster of partnerBlueCrystalGroups) {
+    for (const crystal of cluster.members) crystal.visible = cluster.placed && !crystal.userData.depleted;
+  }
+}
+
+function updatePartnerGrass() {
+  const position = partnerWorldPosition();
+  const { height, spawnRange, minimumDistance, streamRange, fadeStart } = grassPlacement;
+  partnerGrass.visible = Boolean(position && Math.max(Math.abs(position.x - ship.position.x), Math.abs(position.z - ship.position.z)) > spawnRange - fadeStart);
+  if (!partnerGrass.visible) return;
+
+  if (!partnerGrass.children.length) {
+    for (const original of grassTufts) {
+      const tuft = original.clone();
+      tuft.customDepthMaterial = original.customDepthMaterial;
+      placeGroundObjectAroundPlayer(tuft, height, spawnRange, minimumDistance, position);
+      partnerGrass.add(tuft);
+    }
+  }
+  for (const tuft of partnerGrass.children) {
+    recycleGroundObjectAroundPlayer(tuft, height, streamRange, position);
+    const primaryDistance = Math.max(Math.abs(tuft.position.x - ship.position.x), Math.abs(tuft.position.z - ship.position.z));
+    tuft.visible = tuft.userData.grassGrows && primaryDistance > streamRange;
+  }
+}
+
+function primaryViewWidth() {
+  return isSplitScreenActive() ? Math.floor(innerWidth / 2) : innerWidth;
+}
+
+function updateViewAspects() {
+  camera.aspect = primaryViewWidth() / innerHeight;
+  camera.updateProjectionMatrix();
+  const partnerCamera = splitScreenPartner.camera;
+  partnerCamera.aspect = (innerWidth - Math.floor(innerWidth / 2)) / innerHeight;
+  partnerCamera.updateProjectionMatrix();
+}
+
+function syncSplitScreenLayout() {
+  const active = isSplitScreenActive();
+  singleControllerSetting.hidden = !active;
+  updatePartnerVehiclePresence(active);
+  document.querySelector('#app').classList.toggle('is-split-screen', active);
+  splitScreenOverlay.hidden = !active;
+  splitScreenPartner.avatar.visible = active && !partnerVehicles?.mode;
+  rayTracingToggle.disabled = active || !sceneRayTracing.supported;
+  if (!active) {
+    for (const { dialog, partner } of inventoryWindows) {
+      if (partner || dialog.dataset.side) dialog.close();
+    }
+    for (const { buy, sell } of tradingWindows) {
+      if (sell.dataset.side) sell.close();
+      if (buy.dataset.side) buy.close();
+    }
+    if (partnerOnLift && watchtower.lift.isRiding()) {
+      watchtower.lift.restore({ ...watchtower.lift.snapshot(), riding: false });
+    }
+    partnerOnLift = false;
+    partnerSeatedBench = null;
+    splitScreenPartner.stop();
+    partnerAudio?.silence();
+    partnerRockProgress.rock = null;
+    partnerRockProgress.element.hidden = true;
+    partnerCrosshair.hidden = true;
+    partnerVehicleHint.hidden = true;
+  }
+  updateViewAspects();
+  updateTerrainAroundPlayer();
+  updatePartnerRocks();
+  updatePartnerGrass();
+}
+
+function setSplitScreen(enabled, saved) {
+  splitScreenEnabled = splitScreenToggle.checked = enabled;
+  for (const code of partnerKeys) activeKeys.delete(code.toLowerCase());
+  if (!enabled && partnerVehicles?.mode) {
+    const position = snapshotPartnerPosition();
+    const parked = partnerVehicles.snapshot();
+    partnerVehicles.restore(parked);
+    splitScreenPartner.reset(ship.position, state.faceYaw, position);
+  }
+  if (enabled) {
+    partnerLight ??= createExplorerLight();
+    partnerAudio ??= createGameAudio({ explorerOnly: true });
+    partnerAudio.setMuted(!soundToggle.checked);
+    partnerAudio.unlock();
+    splitScreenPartner.reset(ship.position, state.faceYaw, saved);
+    partnerPose.motion = createAstronautMotion();
+  }
+  syncSplitScreenLayout();
+  updateMovementInputs();
+}
+
+function updatePartnerVehiclePresence(active) {
+  if (active && !partnerVehicles) {
+    partnerVehicles = createPartnerVehicles(scene, terrainHeight, footprintGroundHeight);
+    partnerTruckLaser = createTruckMiningLaser(scene, partnerVehicles.garage.truck);
+    syncPartnerVehicleProgress();
+  }
+  if (!partnerVehicles) return;
+  partnerVehicles.setActive(active);
+  if (!active) partnerTruckLaser.stop(true);
+  for (const object of [partnerVehicles.garage.group, partnerVehicles.garage.truck]) {
+    const index = buildingAndTruck.indexOf(object);
+    if (active && index === -1) buildingAndTruck.push(object);
+    if (!active && index !== -1) buildingAndTruck.splice(index, 1);
+  }
+}
+
+function syncPartnerVehicleProgress() {
+  if (!partnerVehicles) return;
+  partnerVehicles.garage.setLocked(!state.archiveRead);
+  partnerVehicles.garage.showTruckRepair(true, state.truckRepaired === 1);
+  if (partnerVehicles.spacecraft.isDamaged() === Boolean(partnerVitals.spacecraftRepaired)) {
+    partnerVehicles.spacecraft.setDamaged(!partnerVitals.spacecraftRepaired);
+  }
+}
+
+function snapshotPartnerPosition() {
+  if (playerDeaths[1]) {
+    const position = respawnPosition(1);
+    return [position.x, position.z, Math.PI, 0];
+  }
+  if (partnerSeatedBench) return [partnerSeatedBench.stand.x, partnerSeatedBench.stand.z, partnerSeatedBench.yaw, 0];
+  if (!partnerVehicles?.mode) return splitScreenPartner.snapshot();
+  const truck = partnerVehicles.mode === 'truck';
+  const exit = truck ? partnerVehicles.garage.entryPath[0] : partnerVehicles.spacecraft.exit;
+  return [exit.x, exit.z, truck ? partnerVehicles.drive.state.yaw : partnerVehicles.spacecraft.flight.yaw, 0];
+}
+
+function leavePartnerVehicle(position, heading) {
+  splitScreenPartner.reset(ship.position, state.faceYaw, [position.x, position.z, heading, 0]);
+  splitScreenPartner.avatar.visible = true;
+  partnerTruckLaser?.stop(true);
+  partnerAudio?.setCockpit(false);
+}
+
+function updateTruckMiningLaser(laser, view, firing, delta, effectsAudio, progress, items) {
+  const findHit = (origin, direction, distance, ignore) => findWeaponSurfaceHit(origin, direction, distance, ignore, items);
+  laser.update(delta, view, firing, findHit, (hit, amount, impact) => {
+    if (applyPlayerLaserHit(hit, true)) return;
+    if (hit.worm) sandworm.hitLaser(hit.object, 'beam');
+    else if (impact) emitRockImpact(hit, effectsAudio);
+    if (hit.rock) damageRock(hit.rock, amount, effectsAudio, progress, items);
+  });
+}
+
+function updatePartnerVehicle(delta) {
+  const vehicles = partnerVehicles;
+  if (!vehicles) return false;
+  const occupied = vehicles.mode;
+  const exit = vehicles.update(delta, splitScreenPartner.keys, partnerPad,
+    pose => truckDriveBlocked(pose, vehicles.garage.truck),
+    pose => {
+      for (const rock of truckRockContacts(pose)) {
+        if (rock.userData.isCrystal) continue;
+        const { min, max } = truckRockBounds.setFromObject(rock);
+        if (max.y >= pose.y - 0.45 && min.y < pose.y + 6.1) shatterRock(rock, rock.position, partnerAudio);
+      }
+    });
+  if (exit) leavePartnerVehicle(exit, vehicles.spacecraft.flight.yaw);
+  if (!occupied || !vehicles.mode) return false;
+  const { avatar, camera: view } = splitScreenPartner;
+  const truck = vehicles.mode === 'truck';
+  if (truck) {
+    const keys = splitScreenPartner.keys;
+    const keyboardLookX = Number(keys.has('KeyM')) - Number(keys.has('KeyN'));
+    const keyboardLookY = Number(keys.has('KeyK')) - Number(keys.has('KeyI'));
+    const looking = partnerPad?.buttons[4];
+    const x = partnerPad?.lookX ?? 0;
+    const y = partnerPad?.lookY ?? 0;
+    moveTruckLook(vehicles.truckView,
+      (keyboardLookX + (looking ? x : 0)) * delta * controllerLookPixelsPerSecond.x,
+      (keyboardLookY + (looking ? y : 0)) * delta * controllerLookPixelsPerSecond.y);
+    if (!looking) partnerTruckLaser.moveAim(x, y, delta);
+  }
+  vehicles.follow(avatar, view, () => preventCameraWallClipping([...buildings, vehicles.garage.group], view, avatar.position));
+  avatar.visible = truck && vehicles.truckView.thirdPerson;
+  partnerAudio?.setCockpit(truck ? !vehicles.truckView.thirdPerson && vehicles.garage.isTruckDoorClosed()
+    : !vehicles.spacecraftThirdPerson && vehicles.spacecraft.isCanopyClosed());
+  if (truck) {
+    const firing = vehicles.garage.isTruckDoorClosed() && (partnerPad?.buttons[7] || splitScreenPartner.keys.has('Enter'));
+    updateTruckMiningLaser(partnerTruckLaser, view, firing, delta, partnerAudio, partnerRockProgress, partnerVitals);
+  } else {
+    partnerTruckLaser.stop();
+    if (!vehicles.exitRequested && (partnerPad?.buttons[7] || splitScreenPartner.keys.has('Enter')) && partnerSpacecraftShotCooldown <= 0) {
+      emitSpacecraftShots(vehicles.spacecraft, partnerAudio, true);
+      partnerSpacecraftShotCooldown = spacecraftShotInterval;
+    }
+  }
+  const far = cameraDrawDistance(view.position.y - terrainHeight(view.position.x, view.position.z));
+  if (view.far !== far) {
+    view.far = far;
+    view.updateProjectionMatrix();
+  }
+  partnerAudio?.update({
+    playing: true, indoors: truck, jetpack: 0, beam: truck && partnerTruckLaser.isFiring(), moving: false, shake: 0, wormDistance: 0,
+    wormPresent: false, truckSpeed: truck ? vehicles.drive.state.speed : null,
+    listenerPosition: view.position, listenerRight: { x: view.matrixWorld.elements[0], z: view.matrixWorld.elements[2] },
+  });
+  return true;
+}
+
+function resolvePartnerMovement(position, previous, flightHeight, previousFlightHeight) {
+  resolveRockCollisions(position, flightHeight);
+  let height = planetaryBase.resolve(position, flightHeight, previousFlightHeight);
+  height = abandonedBuilding.resolve(position, height, previousFlightHeight, state.abandonedUnlocked >= 1);
+  height = garage.resolve(position, height, previous);
+  height = watchtower.resolve(position, height, previousFlightHeight, previous);
+  height = spacecraft.resolve(position, height, previous);
+  if (isSplitScreenActive() && partnerVehicles) {
+    height = partnerVehicles.garage.resolve(position, height, previous);
+    height = partnerVehicles.spacecraft.resolve(position, height, previous);
+  }
+  return height;
+}
+
+function applyWormContact(contact) {
+  if (contact === 'mouth') {
+    state.health = 0;
+    gameOver('Der Sandwurm hat dich mit seinem Maul erwischt.');
+    return true;
+  }
+  if (contact !== 'body' || state.hurtCooldown > 0) return false;
+  audio.play('hurt');
+  damageHealth(state, 50);
+  state.hurtCooldown = 1.2;
+  state.hurtFlash = 0.65;
+  if (state.health > 0) return false;
+  gameOver('Du wurdest vom Sandwurm tödlich verletzt.');
+  return true;
+}
+
+function primaryRidingLift() {
+  return watchtower.lift.isRiding() && !partnerOnLift;
+}
+
+function togglePartnerView() {
+  if (partnerVehicles?.mode === 'truck') partnerVehicles.truckView.thirdPerson = !partnerVehicles.truckView.thirdPerson;
+  else if (partnerVehicles?.mode === 'spacecraft') partnerVehicles.toggleSpacecraftView();
+  else splitScreenPartner.setFirstPerson(!splitScreenPartner.firstPerson);
+}
+
+function togglePartnerWeapon() {
+  partnerTools.laser.release();
+  partnerWeaponMode = partnerWeaponMode === 'beam' ? 'shots' : 'beam';
+  partnerAudio?.play('ui');
+}
+
+function updateSplitScreenPartner(delta) {
+  if (!isSplitScreenActive()) return;
+  updatePartnerRocks();
+  updatePartnerGrass();
+  if (playerDeaths[1]) {
+    partnerTradeHint.hidden = partnerVehicleHint.hidden = true;
+    splitScreenPartner.stop();
+    return;
+  }
+  const vehicle = partnerVehicles?.mode;
+  partnerVehicleHint.hidden = !vehicle || Boolean(playerPanel(true) || globalDialog());
+  if (!partnerVehicleHint.hidden && partnerVehicleHint.dataset.mode !== vehicle) {
+    partnerVehicleHint.dataset.mode = vehicle;
+    partnerVehicleHint.textContent = vehicle === 'truck'
+      ? '↑/↓ oder linker Stick · Gas und Rückwärts · ←/→ oder linker Stick · Lenken · Rechter Stick · Zielen · LB/L1 halten · Umsehen · J/R3 · Ansicht · Enter oder RT/R2 · Laser · A/✕ · Bremse'
+      : '↑/↓ oder linker Stick · Abheben und landen · ←/→ und I/K oder rechter Stick · Lenken · J/R3 · Ansicht · Enter oder RT/R2 · Laser · Rechte Umschalttaste oder A/✕ · Bremse';
+  }
+  if (playerPanel(true) || globalDialog()) {
+    partnerTools.jetpack.release();
+    partnerTools.laser.release();
+    partnerTradeHint.hidden = true;
+    partnerTruckLaser?.stop();
+    splitScreenPartner.stop();
+    partnerAudio?.silence();
+    return;
+  }
+  if (partnerPad?.pressed[3]) {
+    openInventory(true);
+    return;
+  }
+  const interaction = getPartnerInteraction();
+  partnerTradeHint.hidden = !interaction;
+  if (interaction && partnerTradeHint.dataset.label !== interaction.label) {
+    partnerTradeHint.dataset.label = interaction.label;
+    partnerTradeHint.textContent = interaction.activate ? `L / X/□ · ${interaction.label}` : interaction.label;
+    partnerTradeHint.disabled = !interaction.activate;
+  }
+  if (interaction?.activate && partnerPad?.pressed[2]) {
+    interaction.activate();
+    return;
+  }
+  if (partnerPad?.pressed[8] || partnerPad?.pressed[11]) togglePartnerView();
+  if (partnerPad?.pressed[4] && vehicle !== 'truck') scanSurroundings(true);
+  if (partnerPad?.pressed[5] && !vehicle) togglePartnerWeapon();
+  partnerSpacecraftShotCooldown = Math.max(0, partnerSpacecraftShotCooldown - delta);
+  if (updatePartnerVehicle(delta)) {
+    partnerTools.jetpack.release();
+    partnerTools.laser.release();
+    return;
+  }
+  updateHealthRecovery(partnerVitals, delta);
+  partnerVitals.hurtCooldown = Math.max(0, partnerVitals.hurtCooldown - delta);
+  if (partnerOnLift && !watchtower.lift.isRiding()) {
+    splitScreenPartner.followLift(watchtower.lift.carry);
+    partnerOnLift = false;
+  }
+  let movement;
+  const { camera: view, avatar } = splitScreenPartner;
+  const { position } = avatar;
+  const indoors = isInsideBaseBuilding(position) || watchtower.inside(position) || garage.inside(position)
+    || partnerVehicles?.garage.inside(position);
+  const sheltered = partnerOnLift || indoors
+    || (abandonedBuilding.inside(position) && position.y < abandonedLocation.ground + 6.9);
+  if (partnerOnLift || partnerSeatedBench) {
+    partnerTools.jetpack.release();
+    if (partnerOnLift) splitScreenPartner.followLift(watchtower.lift.carry);
+    else splitScreenPartner.followLift(position => position.copy(partnerSeatedBench.seat));
+    movement = { amount: 0, direction: 1, sprinting: false, firing: false, impactVelocity: 0,
+      landed: false, priorHeight: splitScreenPartner.motionState.flightHeight };
+  } else {
+    movement = splitScreenPartner.update(delta, playerMovement, partnerVitals.jetpackLevel, partnerPad,
+      actor => partnerTornadoFlight.update(delta, actor, position, sandstorm.getTornadoes(), sheltered || isInIceBiome(position)),
+      requested => partnerTools.jetpack.hold(requested && !playerGraves.holdsEquipment(1)));
+  }
+  const wormContact = sandworm.contactWithExplorer(position, sheltered);
+  if (wormContact === 'mouth' || (wormContact === 'body' && partnerVitals.hurtCooldown === 0)) {
+    damageHealth(partnerVitals, wormContact === 'mouth' ? 100 : 50);
+    partnerVitals.hurtCooldown = 1.2;
+    partnerAudio?.play('hurt');
+  }
+  const tornadoImpact = partnerTornadoFlight.isSlamming() && movement.landed;
+  if (tornadoImpact) partnerTornadoFlight.land(partnerVitals, () => {
+    partnerVitals.healthRecoveryDelay = HEALTH_RECOVERY_DELAY;
+    partnerAudio?.play('hurt');
+    partnerAudio?.play('groundImpact');
+  });
+  if (applyFallDamage(partnerVitals, movement.priorHeight, splitScreenPartner.motionState.flightHeight,
+    movement.impactVelocity, movement.landed, tornadoImpact)) {
+    partnerAudio?.play('hurt');
+    partnerAudio?.play('groundImpact');
+  }
+  if (partnerVitals.health <= 0) {
+    beginPlayerDeath(1);
+    return;
+  }
+  updatePartnerHud();
+  const { state: partnerState, motion } = partnerPose;
+  const canFire = movement.firing && !movement.sprinting && !indoors && !playerGraves.holdsEquipment(1);
+  const beamActive = partnerTools.laser.hold(canFire && partnerWeaponMode === 'beam');
+  const firing = beamActive || (canFire && partnerWeaponMode === 'shots');
+  partnerPose.watchtowerGrounded = watchtower.supports(position);
+  partnerPose.sampleTerrain = !sheltered;
+  partnerPose.aimingLaser = firing;
+  updateAstronautPose(delta, movement.amount, movement.direction, Number(movement.sprinting), movement.impactVelocity, partnerPose);
+  if (partnerSeatedBench) applySeatedPose(partnerPose.upperBody, partnerPose.limbRig);
+  applyAstronautLean(0, 0, partnerState, avatar, motion);
+  animateJetpackExhaust(delta, partnerState, partnerFlames, partnerNozzles);
+  const nearbyBuildings = buildingAndTruck.filter(building => building.position.distanceToSquared(position) < 48 ** 2);
+  preventCameraWallClipping(nearbyBuildings, view, position);
+  view.updateMatrixWorld(true);
+  const far = cameraDrawDistance(view.position.y - terrainHeight(view.position.x, view.position.z));
+  if (view.far !== far) {
+    view.far = far;
+    view.updateProjectionMatrix();
+  }
+  partnerAudio?.update({
+    playing: true, indoors: sheltered, jetpack: partnerState.jetpackBurn, beam: beamActive,
+    moving: movement.amount > 0.16 && (partnerState.flightHeight <= 0.03 || partnerPose.watchtowerGrounded),
+    sprinting: movement.sprinting, shake: 0, wormDistance: 0, wormPresent: false,
+    listenerPosition: view.position, listenerRight: { x: view.matrixWorld.elements[0], z: view.matrixWorld.elements[2] },
+  });
+  if (movement.landed && movement.impactVelocity < -1) {
+    partnerAudio?.play(sheltered ? 'metalStep' : 'step', 1.5);
+  }
+  partnerImpactCooldown -= delta;
+  const findHit = (origin, direction, distance) => findWeaponSurfaceHit(origin, direction, distance, null, partnerVitals);
+  splitScreenPartner.fire(delta, firing, findHit, (hit, amount) => {
+    if (applyPlayerLaserHit(hit, true)) return;
+    if (hit.worm) sandworm.hitLaser(hit.object, 'beam');
+    else if (partnerImpactCooldown <= 0) {
+      emitRockImpact(hit, partnerAudio);
+      partnerImpactCooldown = 0.065;
+    }
+    if (hit.rock) damageRock(hit.rock, amount, partnerAudio, partnerRockProgress, partnerVitals);
+  }, partnerWeaponMode === 'shots' ? emitPartnerLaserShot : null);
 }
 
 function resize() {
   const { innerWidth, innerHeight } = window;
   renderer.setSize(innerWidth, innerHeight, false);
-  camera.aspect = innerWidth / innerHeight;
+  updateViewAspects();
   setDefaultCameraPerspective();
-  camera.updateProjectionMatrix();
 }
 
 function updateFirstPersonCrosshair() {
-  firstPersonCrosshair.hidden = !state.running || inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open);
-  firstPersonCrosshair.style.left = '50%';
-  firstPersonCrosshair.style.top = '50%';
+  const modal = globalDialog();
+  firstPersonCrosshair.hidden = !state.running || Boolean(playerPanel() || modal);
+  partnerCrosshair.hidden = !isSplitScreenActive() || Boolean(playerPanel(true) || modal);
+  if (playerDeaths[0] || playerGraves.holdsEquipment(0) && !truckRide && !aboardSpacecraft) firstPersonCrosshair.hidden = true;
+  if (playerDeaths[1] || playerGraves.holdsEquipment(1) && !partnerVehicles?.mode) partnerCrosshair.hidden = true;
+  const width = primaryViewWidth();
+  const primaryAim = truckRide?.phase === 'seated' ? primaryTruckLaser.aim : null;
+  const partnerAim = partnerVehicles?.mode === 'truck' ? partnerTruckLaser.aim : null;
+  firstPersonCrosshair.style.left = `${(1 + (primaryAim?.x ?? 0)) * width / 2}px`;
+  firstPersonCrosshair.style.top = `${(1 - (primaryAim?.y ?? 0)) * innerHeight / 2}px`;
+  partnerCrosshair.style.left = `${width + (1 + (partnerAim?.x ?? 0)) * (innerWidth - width) / 2}px`;
+  partnerCrosshair.style.top = `${(1 - (partnerAim?.y ?? 0)) * innerHeight / 2}px`;
 }
 
 const compass = document.querySelector('#compass');
-const compassHeading = document.querySelector('#compass-heading');
-const compassTicks = Array.from({ length: 13 }, () => {
-  const tick = document.createElement('span');
-  document.querySelector('#compass-tape').append(tick);
-  return tick;
-});
+const partnerCompass = compass.cloneNode(true);
+partnerCompass.id = 'partner-compass';
+for (const element of partnerCompass.querySelectorAll('[id]')) element.id = `partner-${element.id}`;
+compass.after(partnerCompass);
+
+function createCompassView(root, prefix = '') {
+  const select = id => root.querySelector(`#${prefix}${id}`);
+  const tape = select('compass-tape');
+  return {
+    root, heading: select('compass-heading'), base: select('base-compass-marker'),
+    ruin: select('abandoned-compass-marker'), tower: select('watchtower-compass-marker'),
+    treasure: select('treasure-compass-marker'),
+    ticks: Array.from({ length: 13 }, () => tape.appendChild(document.createElement('span'))),
+  };
+}
+
+const primaryCompassView = createCompassView(compass);
+const partnerCompassView = createCompassView(partnerCompass, 'partner-');
 
 function updateCompass() {
   compass.hidden = !state.running;
+  partnerCompass.hidden = !isSplitScreenActive();
   if (!state.running) return;
-  const yaw = aboardSpacecraft ? spacecraft.flight.yaw + (spacecraft.isLanded() ? state.cameraOrbitYaw : 0)
+  const yaw = truckRide ? truckDrive.state.yaw + (truckRide.thirdPerson ? 0 : truckRide.lookYaw)
+    : aboardSpacecraft ? spacecraft.flight.yaw + (spacecraft.isLanded() ? state.cameraOrbitYaw : 0)
     : !seatedBench && (state.firstPerson || !isPlayerStandingStill()) ? state.faceYaw : state.cameraOrbitYaw;
+  renderCompass(primaryCompassView, ship.position, yaw, state);
+  if (!partnerCompass.hidden) {
+    const { position, rotation } = splitScreenPartner.avatar;
+    const vehicle = partnerVehicles?.mode;
+    const truckView = partnerVehicles?.truckView;
+    const lookYaw = vehicle === 'truck' && !truckView.thirdPerson ? truckView.lookYaw
+      : vehicle === 'spacecraft' ? partnerVehicles.cockpitYaw : 0;
+    renderCompass(partnerCompassView, position, rotation.y + lookYaw, partnerVitals);
+  }
+}
+
+function renderCompass(view, position, yaw, items) {
   const heading = ((180 - THREE.MathUtils.radToDeg(yaw)) % 360 + 360) % 360;
   const directions = document.documentElement.lang === 'en'
     ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
     : ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
   const label = `${directions[Math.round(heading / 45) % 8]} · ${Math.round(heading) % 360}°`;
-  if (compassHeading.textContent !== label) compassHeading.textContent = label;
-  const dx = baseLocation.x - ship.position.x;
-  const dz = baseLocation.z - ship.position.z;
+  if (view.heading.textContent !== label) view.heading.textContent = label;
+  const dx = baseLocation.x - position.x;
+  const dz = baseLocation.z - position.z;
   const bearing = (THREE.MathUtils.radToDeg(Math.atan2(dx, -dz)) + 360) % 360;
   const offset = ((bearing - heading + 540) % 360) - 180;
-  const marker = document.querySelector('#base-compass-marker');
+  const marker = view.base;
   marker.style.left = `${50 + THREE.MathUtils.clamp(offset * 0.65, -34, 34)}%`;
   const markerText = `${offset < -53 ? '‹ ' : ''}⌂ ${Math.round(Math.hypot(dx, dz))} m${offset > 53 ? ' ›' : ''}`;
   if (marker.textContent !== markerText) marker.textContent = markerText;
-  const ruinX = abandonedLocation.x - ship.position.x;
-  const ruinZ = abandonedLocation.z - ship.position.z;
+  const ruinX = abandonedLocation.x - position.x;
+  const ruinZ = abandonedLocation.z - position.z;
   const ruinBearing = (THREE.MathUtils.radToDeg(Math.atan2(ruinX, -ruinZ)) + 360) % 360;
   const ruinOffset = ((ruinBearing - heading + 540) % 360) - 180;
-  const ruinMarker = document.querySelector('#abandoned-compass-marker');
+  const ruinMarker = view.ruin;
   ruinMarker.style.left = `${50 + THREE.MathUtils.clamp(ruinOffset * 0.65, -34, 34)}%`;
   const ruinText = `${ruinOffset < -53 ? '‹ ' : ''}☠ ${Math.round(Math.hypot(ruinX, ruinZ))} m${ruinOffset > 53 ? ' ›' : ''}`;
   if (ruinMarker.textContent !== ruinText) ruinMarker.textContent = ruinText;
-  const towerX=watchtowerLocation.x-ship.position.x,towerZ=watchtowerLocation.z-ship.position.z;
+  const towerX=watchtowerLocation.x-position.x,towerZ=watchtowerLocation.z-position.z;
   const towerBearing=(THREE.MathUtils.radToDeg(Math.atan2(towerX,-towerZ))+360)%360;
   const towerOffset=((towerBearing-heading+540)%360)-180;
-  const towerMarker=document.querySelector('#watchtower-compass-marker');
+  const towerMarker=view.tower;
   towerMarker.style.left=`${50+THREE.MathUtils.clamp(towerOffset*0.65,-34,34)}%`;
   const towerText=`${towerOffset < -53 ? '‹ ' : ''}♜ ${Math.round(Math.hypot(towerX,towerZ))} m${towerOffset > 53 ? ' ›' : ''}`;
   if(towerMarker.textContent!==towerText)towerMarker.textContent=towerText;
-  const treasureMarker=document.querySelector('#treasure-compass-marker');
-  treasureMarker.hidden=!state.treasureScanned||!!state.treasureOpened;
+  const treasureMarker=view.treasure;
+  treasureMarker.hidden = !canRecoverLandingStrut(state, items);
   if(!treasureMarker.hidden) {
-    const tx=treasureLocation.x-ship.position.x,tz=treasureLocation.z-ship.position.z;
+    const tx=treasureLocation.x-position.x,tz=treasureLocation.z-position.z;
     const bearing=(THREE.MathUtils.radToDeg(Math.atan2(tx,-tz))+360)%360;
     const offset=((bearing-heading+540)%360)-180;
     treasureMarker.style.left=`${50+THREE.MathUtils.clamp(offset*0.65,-24,24)}%`;
     treasureMarker.textContent=`${offset < -53 ? '‹ ' : ''}◇ ${document.documentElement.lang==='en'?'Treasure':'Schatz'} · ${Math.round(Math.hypot(tx,tz))} m${offset > 53 ? ' ›' : ''}`;
   }
   const base = Math.floor(heading / 15) * 15;
-  compassTicks.forEach((tick, index) => {
+  view.ticks.forEach((tick, index) => {
     const angle = base + (index - 6) * 15;
     const normalized = (angle % 360 + 360) % 360;
     const text = normalized % 45 === 0 ? directions[normalized / 45] : '│';
@@ -4807,6 +6082,39 @@ function updateCompass() {
     tick.style.transform = `translateX(${(angle - heading) * 2.4}px) translateX(-50%)`;
     tick.classList.toggle('cardinal', normalized % 90 === 0);
   });
+}
+
+const nameProjection = new THREE.Vector3();
+const primaryNameTag = document.querySelector('#primary-name-tag');
+const partnerNameTag = document.querySelector('#partner-name-tag');
+
+function updatePlayerNameTags() {
+  const width = primaryViewWidth();
+  const available = isSplitScreenActive() && !globalDialog();
+  const views = [
+    [primaryNameTag, ship, splitScreenPartner.camera, width, innerWidth - width, !truckRide && !aboardSpacecraft],
+    [partnerNameTag, splitScreenPartner.avatar, camera, 0, width, true],
+  ];
+  for (const [tag, player, view, offset, viewWidth, visible] of views) {
+    tag.hidden = !available || !visible || Boolean(playerPanel(view === splitScreenPartner.camera));
+    if (tag.hidden) continue;
+    nameProjection.copy(player.position).y += 1.65;
+    view.updateMatrixWorld(true);
+    nameProjection.project(view);
+    tag.hidden = Math.abs(nameProjection.x) > 0.96 || Math.abs(nameProjection.y) > 0.95 || Math.abs(nameProjection.z) > 1;
+    if (tag.hidden) continue;
+    tag.style.left = `${offset + (nameProjection.x + 1) * viewWidth / 2}px`;
+    tag.style.top = `${(1 - nameProjection.y) * innerHeight / 2}px`;
+  }
+}
+
+function updateGraveLabels() {
+  const width = primaryViewWidth();
+  playerGraves.updateLabels([
+    state.running && { camera, position: ship.position, offset: 0, width },
+    isSplitScreenActive() && { camera: splitScreenPartner.camera, position: splitScreenPartner.avatar.position,
+      offset: width, width: innerWidth - width },
+  ], playerNames, innerHeight);
 }
 
 const benchMarkers = planetaryBase.benches.map(() => {
@@ -4817,66 +6125,264 @@ const benchMarkers = planetaryBase.benches.map(() => {
 });
 const benchProjection = new THREE.Vector3();
 const scanner = createScanner(scene, document.querySelector('#app'), terrainHeight);
+const partnerScanner = createScanner(scene, document.querySelector('#app'), terrainHeight, 'partner-scan-status');
 
-function scanSurroundings() {
-  const candidates = rocks.map(object => ({ object,
-    kind: object.userData.isBlueCrystal ? 'blue-crystal' : object.userData.isCrystal ? 'crystal' : 'stone',
-    title: object.userData.isBlueCrystal ? 'Blauer Kristall' : object.userData.isCrystal ? 'Kristall' : 'Stein' }));
+function scanSurroundings(partner = false) {
+  if (playerDeaths[Number(partner)] || playerGraves.holdsEquipment(Number(partner))) return;
+  const position = partner ? splitScreenPartner.avatar.position : ship.position;
+  const equipment = partner ? partnerVitals : state;
+  const playerScanner = partner ? partnerScanner : scanner;
+  const candidates = miningTargets().map(object => ({ object,
+    kind: object.userData.iceId ? 'ice-crystal' : object.userData.isBlueCrystal ? 'blue-crystal' : object.userData.isCrystal ? 'crystal' : 'stone',
+    title: object.userData.iceId ? 'Eiskristall' : object.userData.copperId ? 'Kupfermine'
+      : object.userData.isBlueCrystal ? 'Blauer Kristall' : object.userData.isCrystal ? 'Kristall' : 'Stein' }));
   candidates.push({ object: abandonedBuilding.group, kind: 'base', title: 'Verlassenes Gebäude' });
+  candidates.push({ object: garage.group, kind: 'base', title: 'Garage' });
+  candidates.push({ object: garage.truck, kind: 'base', title: 'Space-Truck' });
   candidates.push({ object: planetaryBase.group, kind: 'base', title: 'Planetarische Basis' });
   candidates.push({ object: watchtower.group, kind: 'base', title: 'Weltraum-Wachturm' });
   candidates.push({ object: spacecraft.group, kind: 'base', title: 'Raumschiff · Kestrel 09' });
-  if (sandworm.isPresent()) candidates.push({ object: sandworm.object, kind: 'worm', title: 'Sandwurm' });
-  if (scanner.start(ship.position, candidates, 100 + state.scannerLevel * 50)) audio.play('scan');
+  if (isSplitScreenActive() && partnerVehicles) {
+    candidates.push({ object: partnerVehicles.garage.group, kind: 'base', title: 'Garage' });
+    candidates.push({ object: partnerVehicles.garage.truck, kind: 'base', title: 'Space-Truck' });
+    candidates.push({ object: partnerVehicles.spacecraft.group, kind: 'base', title: 'Raumschiff · Kestrel 10' });
+  }
+  if (!isInIceBiome(position) && sandworm.isPresent()) candidates.push({ object: sandworm.object, kind: 'worm', title: 'Sandwurm' });
+  if (playerScanner.start(position, candidates, 100 + equipment.scannerLevel * 50)) (partner ? partnerAudio : audio)?.play('scan');
 }
+
+function clearControllerInput() {
+  const moving = controllerInput.x || controllerInput.y || controllerInput.jetpack;
+  controllerInput = { x: 0, y: 0, jetpack: false };
+  if (controllerFire) {
+    state.laserActive = false;
+    truckLaserFiring = false;
+  }
+  controllerFire = false;
+  if (moving) updateMovementInputs();
+}
+
+function controllerShortcut(code, key) {
+  handleGameKeyDown({ code, key, repeat: false, preventDefault() {} });
+}
+
+function updateControllerMenu(root, dialog, pad, delta, player = 0) {
+  const navigation = controllerMenus[player];
+  const view = inventoryWindows[player];
+  const inventoryOpen = dialog === view.dialog;
+  const items = [...root.querySelectorAll('button, select, input, [tabindex="0"]')]
+    .filter(item => !item.disabled && item.getClientRects().length && getComputedStyle(item).visibility !== 'hidden');
+  const hover = navigation.cursor.target();
+  const focused = items.includes(hover) ? hover : items.includes(document.activeElement) ? document.activeElement : null;
+  const focusItem = !isSplitScreenActive() || dialog?.matches(':modal');
+  const direction = pad.buttons[12] ? -1 : pad.buttons[13] ? 1 : 0;
+  let selected = null;
+  navigation.repeat -= delta;
+  if (direction && (direction !== navigation.direction || navigation.repeat <= 0)) {
+    const index = items.indexOf(focused);
+    selected = items[(index < 0 ? (direction > 0 ? 0 : items.length - 1) : (index + direction + items.length) % items.length)];
+    if (focusItem) selected?.focus();
+    else selected?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    navigation.repeat = direction !== navigation.direction ? 0.35 : 0.15;
+  }
+  navigation.direction = direction;
+  const cursorTarget = navigation.cursor.update(root, pad, delta, items, selected, focusItem);
+  if (focused?.tagName === 'SELECT' && (pad.pressed[14] || pad.pressed[15])) {
+    const options = [...focused.options].filter(option => !option.disabled);
+    const index = options.indexOf(focused.selectedOptions[0]);
+    const option = options[(index + (pad.pressed[15] ? 1 : -1) + options.length) % options.length];
+    if (option) { focused.value = option.value; focused.dispatchEvent(new Event('change', { bubbles: true })); }
+  }
+  if (inventoryOpen && focused === view.elements['resource-transfer-amount'] && (pad.pressed[14] || pad.pressed[15])) {
+    const amount = focused.valueAsNumber || 1;
+    focused.value = String(THREE.MathUtils.clamp(amount + (pad.pressed[15] ? 1 : -1), 1, Number(focused.max)));
+    updateResourceTransfer(view);
+  }
+  if (pad.pressed[1] || pad.pressed[9] || (inventoryOpen && pad.pressed[3])) {
+    if (dialog) dialog.close();
+  } else if (pad.pressed[7] || (dialog === vehicleCallMenu && pad.pressed[0])) {
+    // Require release before this menu click can become a gameplay shot.
+    navigation.confirmHeld = true;
+    const item = cursorTarget ?? (dialog === vehicleCallMenu && items.includes(focused) ? focused : null);
+    if (inventoryOpen && item === view.elements['worm-horn']) activateWormHorn(view);
+    else if (inventoryOpen && item === view.elements['sleeping-bag']) sleepUntilMorning(view);
+    else item?.click();
+  }
+}
+
+function updateController(delta, inputDelta = delta) {
+  const pads = Array.from(navigator.getGamepads?.() ?? []);
+  const multiplayer = isSplitScreenActive();
+  const [primary, second] = readPlayerGamepads(pads, multiplayer, Number(singleControllerPlayer.value));
+  partnerPad = document.hasFocus() && !document.hidden ? second : null;
+  partnerControllerControls.hidden = !second;
+  let modal = globalDialog();
+  const primaryPanel = playerPanel();
+  const partnerPanel = playerPanel(true);
+  const mayCall = state.running && !isSleeping && !screenshotMode && !modal;
+  const primaryCall = primaryCallButton(document.hasFocus() && !document.hidden ? primary : null, inputDelta,
+    mayCall && !primaryPanel && Boolean(state.truckRepaired || state.spacecraftRepaired)
+    && !playerDeaths[0] && !truckRide && !aboardSpacecraft && !seatedBench && !primaryRidingLift() && state.flightHeight <= 0.03);
+  const partnerCall = partnerCallButton(partnerPad, inputDelta, mayCall && !partnerPanel && multiplayer
+    && Boolean(state.truckRepaired || partnerVitals.spacecraftRepaired)
+    && !playerDeaths[1] && !partnerVehicles?.mode && !partnerOnLift && !partnerSeatedBench && splitScreenPartner.motionState.flightHeight <= 0.03);
+  if (primaryCall.tap || partnerCall.tap) {
+    openVehicleCallMenu(!primaryCall.tap);
+    modal = globalDialog();
+  }
+  if (partnerPad && partnerPad.buttons[0] !== partnerCall.held) {
+    const buttons = [...partnerPad.buttons];
+    buttons[0] = partnerCall.held;
+    partnerPad = { ...partnerPad, buttons };
+  }
+  if (!primary?.buttons[7]) controllerMenus[0].confirmHeld = false;
+  if (!second?.buttons[7]) controllerMenus[1].confirmHeld = false;
+  if (!modal && partnerPanel && partnerPad) {
+    updateControllerMenu(partnerPanel, partnerPanel, partnerPad, delta, 1);
+    partnerPad = null;
+  } else if (!modal && partnerPad?.buttons[7] && controllerMenus[1].confirmHeld) {
+    const buttons = [...partnerPad.buttons];
+    buttons[7] = false;
+    partnerPad = { ...partnerPad, buttons };
+  }
+  const partnerModal = (vehicleCallMenu.open && vehicleCallPartner)
+    || (archiveMenu.open && archiveMenu.dataset.partner === 'true')
+    || (towerMenu.open && towerMenu.dataset.partner === 'true')
+    || (pauseMenu.open && pauseMenu.dataset.partner === 'true')
+    || (truckRepairMenu.open && truckRepairMenu.dataset.partner === 'true');
+  const pad = partnerModal ? (second ?? primary) : (primary ?? (modal ? second : null));
+  const menuPlayer = pad && pad === second ? 1 : 0;
+  const dialog = modal ?? primaryPanel;
+  if (menuPlayer !== 1 && (modal || !partnerPanel || !second || !document.hasFocus() || document.hidden)) controllerMenus[1].cursor.hide();
+  if (menuPlayer === 1) controllerMenus[0].cursor.hide();
+  const hint = document.querySelector('#controller-status');
+  if (hint.hidden === Boolean(pad)) hint.hidden = !pad;
+  if (!dialog && !isSleeping && !screenshotMode && !anyInventoryOpen() && (partnerPad?.pressed[9] || partnerPad?.pressed[1])) {
+    clearControllerInput();
+    openPauseMenu(true);
+    return;
+  }
+  if (!pad || !document.hasFocus() || document.hidden) {
+    controllerMenus[menuPlayer].cursor.hide();
+    clearControllerInput();
+    const connected = Boolean(primary || second);
+    if (!connected && controllerConnected && controllerUsing && state.running && !playerPanel() && !playerPanel(true)) openPauseMenu();
+    controllerConnected = connected;
+    return;
+  }
+  controllerConnected = true;
+  if (pad.active) {
+    controllerUsing = true;
+    audio.unlock();
+  }
+  if (dialog || !state.running) {
+    clearControllerInput();
+    const root = dialog ?? overlay;
+    updateControllerMenu(root, dialog, pad, delta, menuPlayer);
+    return;
+  }
+  controllerMenus[0].cursor.hide();
+  controllerMenus[0].direction = 0;
+  if (isSleeping || screenshotMode) { clearControllerInput(); return; }
+  if (pad.pressed[9] || pad.pressed[1]) { clearControllerInput(); openPauseMenu(); return; }
+  if (playerDeaths[0]) { clearControllerInput(); return; }
+  if (pad.pressed[3]) { clearControllerInput(); controllerShortcut('KeyE', 'e'); return; }
+  if (pad.pressed[2]) controllerShortcut('KeyF', 'f');
+  if (playerPanel() || globalDialog()) { clearControllerInput(); return; }
+  if (pad.pressed[4] && !truckRide) controllerShortcut('KeyC', 'c');
+  if (pad.pressed[5]) controllerShortcut('KeyG', 'g');
+  if (pad.pressed[8] || pad.pressed[11]) controllerShortcut('KeyP', 'p');
+  if (pad.pressed[6]) sprintEnabled = !sprintEnabled;
+  controllerInput = { x: truckRide ? pad.x : 0, y: pad.y, jetpack: primaryCall.held || pad.buttons[10] };
+  if (controllerUsing) updateMovementInputs();
+  const firing = pad.buttons[7] && !controllerMenus[0].confirmHeld;
+  if (firing || controllerFire) {
+    controllerFire = firing;
+    setLaserActive({ button: 0, target: canvas, preventDefault() {} }, controllerFire);
+  }
+  if (truckRide?.phase === 'seated') {
+    if (pad.buttons[4]) {
+      moveTruckLook(truckRide, pad.lookX * delta * controllerLookPixelsPerSecond.x, pad.lookY * delta * controllerLookPixelsPerSecond.y);
+    } else primaryTruckLaser.moveAim(pad.lookX, pad.lookY, delta);
+  }
+  else if (pad.lookX || pad.lookY) moveWithMouse({ movementX: pad.lookX * delta * controllerLookPixelsPerSecond.x, movementY: pad.lookY * delta * controllerLookPixelsPerSecond.y });
+}
+
+for (const event of ['keydown', 'pointerdown']) window.addEventListener(event, () => {
+  controllerUsing = false;
+  for (const navigation of controllerMenus) navigation.cursor.hide();
+}, { capture: true });
 
 function animate() {
   if (screenshotMode && !state.running) setScreenshotMode(false);
   const frameDelta = clock.getDelta();
   const delta = Math.min(frameDelta, 0.04);
+  updateController(delta, frameDelta);
   if (isSleeping) { requestAnimationFrame(animate); return; }
   if (screenshotMode) {
-    renderer.render(scene, camera);
+    renderGameScene();
     requestAnimationFrame(animate);
     return;
   }
   grassWindTime.value = clock.elapsedTime;
+  const simulationPaused = pauseMenu.open || tradeMenu.matches(':modal') || towerMenu.open || truckRepairMenu.open || vehicleCallMenu.open;
+  if (state.running && !simulationPaused) {
+    updatePlayerBeamCooldowns(frameDelta);
+    updateToolCooldowns(frameDelta);
+  }
   // The terminal scan takes real seconds even when rendering is slow.
-  const treasureDelta=state.running&&!pauseMenu.open&&!inventory.open&&!tradeMenu.open&&!archiveMenu.open?frameDelta:0;
-  if(spaceTreasure.update(treasureDelta,state)) {
+  const treasureDelta=state.running&&!pauseMenu.open&&!playerPanel()&&!archiveMenu.open&&!truckRepairMenu.open&&!vehicleCallMenu.open?frameDelta:0;
+  if (spaceTreasure.update(treasureDelta, state, isSplitScreenActive() ? partnerVitals : undefined)) {
     audio.play('scan');
     curseMessage.show('Scan abgeschlossen · Space-Schatztruhe markiert.');
     updateInventoryResources();
   }
-  if (!pauseMenu.open && !tradeMenu.open && !towerMenu.open) {
+  if (!simulationPaused) {
     abandonedBuilding.update(state.running ? delta : 0);
     spacecraft.update(state.running ? delta : 0, {
       occupied: aboardSpacecraft, exitPending: spacecraftExitRequested,
-      up: activeKeys.has('w') || activeKeys.has('arrowup'),
-      down: activeKeys.has('s') || activeKeys.has('arrowdown'),
-      brake: activeKeys.has('space'),
+      up: activeKeys.has('w') || activeKeys.has('arrowup') || controllerInput.y < -0.2,
+      down: activeKeys.has('s') || activeKeys.has('arrowdown') || controllerInput.y > 0.2,
+      brake: activeKeys.has('space') || controllerInput.jetpack,
     });
     if (state.running && spacecraftExitRequested && spacecraft.isCanopyOpen()) completeSpacecraftExit();
-    watchtower.update(state.running && !inventory.open ? delta : 0);
+    watchtower.update(state.running && !playerPanel() ? delta : 0);
     updateGame(delta);
   }
-  audio.setCockpit(aboardSpacecraft && !spacecraftThirdPerson && spacecraft.isCanopyClosed());
-  sandstorm.update(state.running && !pauseMenu.open && !tradeMenu.open && !towerMenu.open ? delta : 0, ship.position, aboardSpacecraft || isInsideBaseBuilding() || watchtower.inside(ship.position)
-    || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9));
+  updateSplitScreenPartner(simulationPaused ? 0 : delta);
+  const insideTruckCab = truckRide?.phase === 'seated' && garage.isTruckDoorClosed();
+  const truckListenerInside = insideTruckCab && !truckRide.thirdPerson;
+  audio.setCockpit(truckListenerInside
+    || (aboardSpacecraft && !spacecraftThirdPerson && spacecraft.isCanopyClosed()));
+  const shelteredFromWeather = isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
+    || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9);
+  const worldDelta = state.running && !simulationPaused ? delta : 0;
+  if (state.running) iceLobsters.update(worldDelta, ship.position, partnerWorldPosition());
+  sandstorm.update(worldDelta,
+    ship.position, aboardSpacecraft || insideTruckCab || shelteredFromWeather, isInIceBiome(ship.position));
+  const wildlifeWeather = sandstorm.snapshot();
+  alienWildlife.update(worldDelta,
+    { position: ship.position, jetpack: state.jetpackBurn, storm: sandstorm.getIntensity(),
+      stormWarning: wildlifeWeather.warned || wildlifeWeather.duration > 0, wind: sandstorm.getWindDirection(),
+      predator: sandworm.isPresent() && sandworm.getSoundPhase() !== 'buried' ? sandworm.object.position : null });
   audio.update({
-    playing: state.running && !pauseMenu.open && !tradeMenu.open && !towerMenu.open,
-    indoors: isInsideBaseBuilding() || watchtower.inside(ship.position) || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9), jetpack: state.jetpackBurn, storm: sandstorm.getIntensity(), stormGust: sandstorm.getGust(),
+    playing: state.running && !simulationPaused,
+    indoors: shelteredFromWeather || truckListenerInside || (sandstorm.isBlizzard() && aboardSpacecraft && spacecraft.isCanopyClosed()),
+    truckSpeed: insideTruckCab ? truckDrive.state.speed : null,
+    jetpack: state.jetpackBurn, storm: sandstorm.getIntensity(), stormGust: sandstorm.getGust(),
+    blizzard: sandstorm.isBlizzard(),
     moving: !seatedBench && (state.flightHeight <= 0.03 || watchtowerGrounded) && Math.hypot(state.depthVelocity, state.steerVelocity) > 0.16,
     sprinting: state.sprinting && state.depthVelocity > 0.12,
-    beam: state.laserActive && state.weaponMode === 'beam' && handLaser?.canFire,
+    beam: (insideTruckCab && truckLaserFiring && !playerPanel())
+      || (state.laserActive && primaryTools.laser.active),
     shake: sandworm.getGroundShake(ship.position),
-    wormDistance: sandworm.object.position.distanceTo(ship.position), wormPresent: sandworm.isPresent(),
-    wormPhase: sandworm.getSoundPhase(),
+    wormDistance: sandworm.object.position.distanceTo(ship.position), wormPresent: !isInIceBiome(ship.position) && sandworm.isPresent(),
+    wormPhase: isInIceBiome(ship.position) ? 'buried' : sandworm.getSoundPhase(),
     listenerPosition: camera.position, listenerRight: { x: camera.matrixWorld.elements[0], z: camera.matrixWorld.elements[2] },
     wormPosition: sandworm.object.position,
   });
   setDefaultCameraPerspective();
-  if (state.running && !pauseMenu.open && !tradeMenu.open && !towerMenu.open && !aboardSpacecraft) {
+  if (state.running && !simulationPaused && !aboardSpacecraft && !truckRide) {
     const grounded = 1 - THREE.MathUtils.smoothstep(state.flightHeight, 0.3, 5);
     const shake = sandworm.getGroundShake(ship.position) * grounded;
     const quakeTime = clock.elapsedTime;
@@ -4891,18 +6397,27 @@ function animate() {
   }
   updateCameraDrawDistance();
   // Aim and fire using the final rendered camera, including quake movement.
-  if (!pauseMenu.open && !tradeMenu.open && !towerMenu.open) {
+  if (!simulationPaused) {
     camera.updateMatrixWorld(true);
     updateLaser(delta);
     updateLaserShots(delta);
-  }
+    if (insideTruckCab && !playerPanel()) {
+      updateTruckMiningLaser(primaryTruckLaser, camera, truckLaserFiring, delta, audio, primaryRockProgress, state);
+    } else primaryTruckLaser.stop();
+  } else primaryTruckLaser.stop();
+  if (state.running) updatePlayerDeaths(simulationPaused ? 0 : delta);
+  updateGraveLabels();
+  const primaryMenuOpen = Boolean(playerPanel() || globalDialog());
+  graveHint.hidden = !state.running || primaryMenuOpen || !nearbyPlayerGrave(0);
   updateFirstPersonCrosshair();
   updateCompass();
+  updatePlayerNameTags();
   updateBenchMarkers();
-  spacecraftHint.hidden = !state.running || inventory.open || pauseMenu.open || tradeMenu.open || archiveMenu.open || towerMenu.open || (!aboardSpacecraft && !spacecraft.nearEntrance(ship.position));
+  updatePlayerDamageFeedback(worldDelta);
+  spacecraftHint.hidden = !state.running || primaryMenuOpen || (!aboardSpacecraft && !spacecraft.nearEntrance(ship.position));
   const spacecraftHintText = !state.spacecraftRepaired
-    ? (state.fuelTank && state.landingStrut && state.crystals >= 50 && state.blueCrystals >= 20
-      ? (document.documentElement.lang === 'en' ? 'F · Repair spacecraft · Fuel tank + landing strut + 30 crystals + 20 blue crystals' : 'F · Raumschiff reparieren · Treibstofftank + Landestütze + 30 Kristalle + 20 blaue Kristalle')
+    ? (!spacecraftRepairBlocker(state)
+      ? (document.documentElement.lang === 'en' ? 'F · Repair spacecraft · Fuel tank + landing strut + 20 copper + 100 salt + 30 crystals + 20 blue crystals' : 'F · Raumschiff reparieren · Treibstofftank + Landestütze + 20 Kupfer + 100 Salz + 30 Kristalle + 20 blaue Kristalle')
       : getSpacecraftObjective())
     : spacecraftExitRequested ? 'Cockpithaube öffnet sich …'
     : aboardSpacecraft && !spacecraft.isCanopyClosed() ? 'Cockpithaube schließt sich …'
@@ -4916,13 +6431,13 @@ function animate() {
     spacecraftHint.textContent = spacecraftHintText;
     spacecraftHint.dataset.mode = spacecraftHintMode;
   }
-  document.querySelector('#watchtower-hint').hidden = !state.running || inventory.open || pauseMenu.open || tradeMenu.open || archiveMenu.open || towerMenu.open || !watchtower.nearTerminal(ship.position);
+  document.querySelector('#watchtower-hint').hidden = !state.running || primaryMenuOpen || !watchtower.nearTerminal(ship.position);
   const liftHint=document.querySelector('#watchtower-lift-hint');
-  liftHint.hidden=!state.running||inventory.open||pauseMenu.open||tradeMenu.open||archiveMenu.open||towerMenu.open||(!watchtower.lift.near(ship.position)&&!watchtower.lift.isRiding());
+  liftHint.hidden=!state.running||primaryMenuOpen||(!watchtower.lift.near(ship.position)&&!primaryRidingLift());
   liftHint.disabled=watchtower.lift.isMoving();
   const liftText=watchtower.lift.hint(ship.position);if(liftHint.textContent!==liftText)liftHint.textContent=liftText;
   updateTreasureUI();
-  document.querySelector('#archive-hint').hidden = !state.running || inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open) || !abandonedBuilding.nearTerminal(ship.position);
+  document.querySelector('#archive-hint').hidden = !state.running || primaryMenuOpen || !abandonedBuilding.nearTerminal(ship.position);
   const archiveHint = document.querySelector('#archive-hint');
   if (archiveHint.dataset.activated !== String(state.archiveActivated)) {
     archiveHint.dataset.activated = String(state.archiveActivated);
@@ -4930,27 +6445,38 @@ function animate() {
   }
   abandonedBuilding.setUnlocked(state.abandonedUnlocked >= 1);
   const abandonedHint = document.querySelector('#abandoned-hint');
-  abandonedHint.hidden = !state.running || inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open) || !abandonedBuilding.nearDoor(ship.position);
+  abandonedHint.hidden = !state.running || primaryMenuOpen || !abandonedBuilding.nearDoor(ship.position);
   const accessText = state.abandonedUnlocked >= 1 ? 'Pass-Key erkannt · Zugang freigegeben' : state.passKey >= 1 ? 'F · Tür mit Pass-Key aufschließen' : 'Verschlossen · Pass-Key am Handelsterminal kaufen';
   if (!abandonedHint.hidden && abandonedHint.dataset.access !== `${state.passKey}:${state.abandonedUnlocked}`) {
     abandonedHint.textContent = accessText; abandonedHint.dataset.access = `${state.passKey}:${state.abandonedUnlocked}`;
   }
-  terminalHint.hidden = !state.running || inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open) || !planetaryBase.canTrade(ship.position);
-  updateRockProgress();
-  scanner.update(pauseMenu.open || tradeMenu.open || towerMenu.open ? 0 : delta, camera, ship.position, state.running);
+  terminalHint.hidden = !state.running || primaryMenuOpen || !planetaryBase.canTrade(ship.position);
+  updateSpaceTruckHint();
+  updateTruckPartHint();
+  const viewWidth = primaryViewWidth();
+  const rate = truckRide?.phase === 'seated' ? 1 : aboardSpacecraft ? 2 * spacecraftShotDamage / spacecraftShotInterval
+    : state.weaponMode === 'shots' ? laserShotDamage / toolCooldownDuration : 1;
+  updateRockProgress(primaryRockProgress, camera, 0, viewWidth, rate, state.running);
+  const partnerRate = partnerVehicles?.mode === 'truck' ? 1 : partnerVehicles?.mode === 'spacecraft'
+    ? 2 * spacecraftShotDamage / spacecraftShotInterval : partnerWeaponMode === 'shots' ? laserShotDamage / toolCooldownDuration : 1;
+  updateRockProgress(partnerRockProgress, splitScreenPartner.camera, viewWidth, innerWidth - viewWidth, partnerRate, isSplitScreenActive(), partnerVitals.laserLevel);
+  scanner.update(simulationPaused ? 0 : delta, camera, ship.position, state.running, primaryViewWidth() / innerWidth);
+  partnerScanner.update(simulationPaused ? 0 : delta, splitScreenPartner.camera, splitScreenPartner.avatar.position,
+    isSplitScreenActive(), (innerWidth - viewWidth) / innerWidth, viewWidth / innerWidth);
   skyDome.position.copy(camera.position);
   updateSunAndKeyLight();
   sandstorm.applyAtmosphere();
   updateChestFlashlight();
   sandworm.setDustLighting(hemi, keyLight);
-  renderer.render(scene, camera);
+  renderGameScene();
   requestAnimationFrame(animate);
 }
 
 window.addEventListener('resize', resize);
 function captureGameMouse() {
+  if (controllerUsing) return;
   if (isSleeping) return;
-  if (inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open) || deleteDialog.open) return;
+  if (playerPanel() || playerPanel(true) || globalDialog()) return;
   if (document.pointerLockElement === canvas || !canvas.requestPointerLock) return;
   const request = canvas.requestPointerLock();
   request?.catch(() => {});
@@ -4964,90 +6490,137 @@ window.addEventListener('mousemove', (event) => {
 });
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement !== canvas) {
+    if (playerTradeWindow(true) && !playerPanel()) return;
     state.laserActive = false;
-    if (state.running && !inventory.open && !pauseMenu.open && !(tradeMenu.open || archiveMenu.open || towerMenu.open)) openPauseMenu();
+    if (state.running && !playerPanel() && !playerPanel(true) && !globalDialog()) openPauseMenu();
   }
 });
 window.addEventListener('pointerdown', (event) => setLaserActive(event, true));
 window.addEventListener('pointerup', (event) => setLaserActive(event, false));
 window.addEventListener('pointercancel', (event) => setLaserActive(event, false));
 window.addEventListener('blur', () => {
+  truckLaserFiring = false;
+  primaryTruckLaser.stop();
+  partnerTruckLaser?.stop();
+  clearControllerInput();
+  splitScreenPartner.stop();
+  truckTouchInput.clear();
   state.laserActive = false;
   state.jetpackActive = false;
   activeKeys.clear();
 });
-window.addEventListener('keydown', (event) => {
+function handleGameKeyDown(event) {
+  if (event.target?.matches?.('[data-player-name]')) return;
+  if (event.code === 'Enter' && event.target?.closest?.('.trading-window[open]')) return;
+  const targetInventory = event.target?.closest?.('.inventory-window[open]');
+  const focusedInventory = targetInventory && inventoryWindows.find(({ dialog }) => dialog === targetInventory);
+  if (focusedInventory) {
+    const { elements, partner } = focusedInventory;
+    if (event.code === 'Enter' && elements['resource-transfer'].contains(event.target)) return;
+    if (elements['astronaut-customize'] === event.target || elements['astronaut-customizer'].contains(event.target)) {
+      if (event.code === 'Space' && !partner) return;
+      if ((!isSplitScreenActive() || partner) && event.code === 'Enter') return;
+    }
+  }
   if (isSleeping) { event.preventDefault(); return; }
-  if (deleteDialog.open || (tradeMenu.open || archiveMenu.open || towerMenu.open)) return;
+  if (deleteDialog.open || tradeMenu.matches(':modal') || archiveMenu.open || towerMenu.open || truckRepairMenu.open || vehicleCallMenu.open) return;
+  if (isSplitScreenActive() && !screenshotMode && event.code === 'KeyL') {
+    event.preventDefault();
+    if (!event.repeat && !globalDialog()) {
+      const trade = playerTradeWindow(true);
+      if (trade) trade.close();
+      else interactAsPartner();
+    }
+    return;
+  }
+  if (isSplitScreenActive() && ['KeyJ', 'KeyH', 'KeyB'].includes(event.code)
+    && !playerPanel(true) && !pauseMenu.open && !screenshotMode) {
+    event.preventDefault();
+    if (event.repeat) return;
+    if (event.code === 'KeyJ') togglePartnerView();
+    else if (event.code === 'KeyH') scanSurroundings(true);
+    else if (!partnerVehicles?.mode) togglePartnerWeapon();
+    return;
+  }
+  if (isSplitScreenActive() && !pauseMenu.open && !screenshotMode && partnerKeys.has(event.code)) {
+    if (playerPanel(true)) return;
+    event.preventDefault();
+    splitScreenPartner.keys.add(event.code);
+    return;
+  }
   const key = event.code === 'Space' ? 'space' : event.key.toLowerCase();
   if (event.key === 'Escape') {
-    if (inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open)) return;
+    if (globalDialog()) return;
+    const panel = event.target?.closest?.('.trading-window[open], .inventory-window[open]') ?? playerPanel() ?? playerPanel(true);
+    if (panel) { event.preventDefault(); panel.close(); return; }
     event.preventDefault();
     if (!event.repeat) openPauseMenu();
     return;
   }
   if (pauseMenu.open) return;
-  if (event.code === 'KeyO' && state.running && !inventory.open) {
+  if (playerDeaths[0] && event.code !== 'KeyU') return;
+  if (playerTradeWindow() && event.code !== 'KeyU') {
+    if (event.code === 'KeyF' && !event.repeat) playerTradeWindow().close();
+    return;
+  }
+  if (event.code === 'KeyO' && state.running && !anyInventoryOpen()) {
     event.preventDefault();
     if (!event.repeat) setScreenshotMode(!screenshotMode);
     return;
   }
   if (screenshotMode) { event.preventDefault(); return; }
-  if (event.code === 'KeyC' && state.running && !inventory.open && !event.ctrlKey && !event.metaKey && !event.altKey) {
+  if (event.code === 'KeyC' && state.running && !anyInventoryOpen() && !event.ctrlKey && !event.metaKey && !event.altKey) {
     event.preventDefault();
     if (!event.repeat) scanSurroundings();
     return;
   }
   if (event.code === 'KeyF' && !event.repeat && state.running) {
     event.preventDefault();
-    if (inventory.open) {
-      const horn = document.querySelector('#worm-horn');
+    const view = focusedInventory ?? (inventory.open ? inventoryWindows[0] : null);
+    if (view) {
+      const horn = view.elements['worm-horn'];
       if (!horn.hidden && (horn.matches(':hover') || horn === document.activeElement)) {
-        activateWormHorn();
+        activateWormHorn(view);
         return;
       }
-      const bag = document.querySelector('#sleeping-bag');
-      if (bag.matches(':hover') || bag === document.activeElement) sleepUntilMorning();
+      const bag = view.elements['sleeping-bag'];
+      if (bag.matches(':hover') || bag === document.activeElement) sleepUntilMorning(view);
       return;
     }
+    if (truckRide) { interactWithSpaceTruck(); return; }
+    if (recoverPlayerGrave(0)) return;
     if (aboardSpacecraft || spacecraft.nearEntrance(ship.position)) { toggleSpacecraft(); return; }
     if (watchtower.nearTerminal(ship.position)) { openWatchtowerTerminal(); return; }
-    if (watchtower.lift.near(ship.position)||watchtower.lift.isRiding()) { activateTowerLift(); return; }
+    if (watchtower.lift.near(ship.position)||primaryRidingLift()) { activateTowerLift(); return; }
     if (spaceTreasure.near(ship.position,state)) { interactWithTreasure(); return; }
+    if (collectTruckPart()) return;
     if (abandonedBuilding.nearTerminal(ship.position)) { openArchiveTerminal(); return; }
+    if (garage.nearTruckDoor(ship.position) || garage.nearTruck(ship.position)) { interactWithSpaceTruck(); return; }
     if (abandonedBuilding.nearDoor(ship.position)) {
-      if (state.passKey >= 1 && !state.abandonedUnlocked) {
-        state.abandonedUnlocked = 1;
-        abandonedBuilding.setUnlocked(true);
-        audio.play('door', 1, { x: abandonedLocation.x, y: abandonedLocation.ground + 2, z: abandonedLocation.z + 8 });
-      }
+      unlockAbandonedBuilding();
       return;
     }
     if (seatedBench || planetaryBase.nearestBench(ship.position)) toggleBenchSeat();
     else openTradingTerminal();
     return;
   }
-  if (event.code === 'KeyE') {
+  if (event.code === 'KeyE' || (event.code === 'KeyU' && isSplitScreenActive())) {
     event.preventDefault();
     if (!event.repeat) {
-      if (inventory.open) inventory.close();
-      else if (state.running) {
-        state.laserActive = false;
-        state.jetpackActive = false;
-        state.mouseMoveUntil = 0;
-        activeKeys.clear();
-        updateMovementInputs();
-        if (document.pointerLockElement === canvas) document.exitPointerLock();
-        updateInventoryResources();
-        document.querySelector('#sleep-status').textContent = '';
-        audio.play('ui');
-        inventory.showModal();
-      }
+      const partner = event.code === 'KeyU';
+      const { dialog } = inventoryWindows[Number(partner)];
+      if (dialog.open) dialog.close();
+      else openInventory(partner);
     }
     return;
   }
-  if (inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open)) return;
+  if (playerPanel() || globalDialog()) return;
   if (key === 'p' && !event.repeat) {
+    if (truckRide) {
+      if (truckRide.phase === 'seated') truckRide.thirdPerson = !truckRide.thirdPerson;
+      setDefaultCameraPerspective();
+      return;
+    }
     if (aboardSpacecraft) {
       event.preventDefault();
       spacecraftThirdPerson = !spacecraftThirdPerson;
@@ -5072,16 +6645,24 @@ window.addEventListener('keydown', (event) => {
     startOrRestartRun();
     return;
   }
+  if (key === 'shift' && state.running && !event.repeat) sprintEnabled = !sprintEnabled;
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowleft', 'arrowdown', 'arrowright', 'shift', 'space'].includes(key)) {
     activeKeys.add(key);
     updateMovementInputs();
   }
   if (key === 'g' && !event.repeat) {
+    primaryTools.laser.release();
     state.weaponMode = state.weaponMode === 'beam' ? 'shots' : 'beam';
-    state.shotCooldown = 0;
   }
-});
+}
+window.addEventListener('keydown', handleGameKeyDown);
 window.addEventListener('keyup', (event) => {
+  if (inventory.open && event.code === 'Space'
+    && event.target?.closest?.('#astronaut-customizer, #astronaut-customize')) return;
+  if (splitScreenPartner.keys.delete(event.code)) {
+    if (event.code === 'Enter' && !partnerPad?.buttons[7]) partnerTools.laser.release();
+    if (event.code === 'ShiftRight' && !partnerPad?.buttons[0] && !partnerPad?.buttons[10]) partnerTools.jetpack.release();
+  }
   const key = event.code === 'Space' ? 'space' : event.key.toLowerCase();
   if (key === 'space') {
     event.preventDefault();
@@ -5098,19 +6679,62 @@ for (const control of [leftControl, rightControl]) {
   control.addEventListener('pointerleave', () => setTouchSteer(0));
   control.addEventListener('pointercancel', () => setTouchSteer(0));
 }
-document.querySelector('#inventory-close').addEventListener('click', () => inventory.close());
-inventory.addEventListener('close', () => {
-  if (state.running) captureGameMouse();
-});
+function openInventory(partner = false) {
+  const owner = Number(partner);
+  const view = inventoryWindows[owner];
+  const { dialog, elements } = view;
+  if (!state.running || dialog.open || playerTradeWindow(partner) || screenshotMode || globalDialog() || isSleeping) return;
+  if (playerDeaths[owner] || (partner && !isSplitScreenActive())) return;
+  const tools = playerTools[owner];
+  tools.jetpack.release();
+  tools.laser.release();
+  astronautCustomizer.collapse(owner);
+  elements['resource-transfer-amount'].value = '1';
+  elements['resource-transfer-status'].textContent = '';
+  if (partner) {
+    splitScreenPartner.stop();
+  } else {
+    state.laserActive = false;
+    state.jetpackActive = false;
+    state.mouseMoveUntil = 0;
+    state.depthVelocity = state.steerVelocity = 0;
+    activeKeys.clear();
+    clearControllerInput();
+    updateMovementInputs();
+  }
+  updateInventoryWindow(view);
+  elements['sleep-status'].textContent = '';
+  (partner ? partnerAudio : audio)?.play('ui');
+  if (isSplitScreenActive()) {
+    dialog.dataset.side = partner ? 'right' : 'left';
+    dialog.show();
+  } else {
+    delete dialog.dataset.side;
+    dialog.showModal();
+  }
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
+}
+
+for (const { dialog, elements } of inventoryWindows) {
+  elements['inventory-close'].addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    delete dialog.dataset.side;
+    if (state.running) captureGameMouse();
+  });
+}
 pauseMenu.addEventListener('close', () => {
   if (pausedAt !== null) dayStartedAt += performance.now() - pausedAt;
   pausedAt = null;
   if (state.running) captureGameMouse();
 });
 document.querySelector('#resume-button').addEventListener('click', () => pauseMenu.close());
+splitScreenToggle.addEventListener('change', () => setSplitScreen(splitScreenToggle.checked));
 document.querySelector('#quit-button').addEventListener('click', () => {
   if (!saveGame()) return;
+  if (truckRide) finishTruckExit(true);
   state.running = false;
+  syncSplitScreenLayout();
   state.best = Math.max(state.best, Math.floor(state.score));
   localStorage.setItem('orbital-drift-best', String(state.best));
   pauseMenu.close();
@@ -5134,48 +6758,77 @@ loadButton.addEventListener('click', () => {
   loadGame();
 });
 refreshLoadButton();
-// Keep the death location in memory; restarting must not move or overwrite a save.
 function restoreDeathPosition(respawn) {
   if (!respawn) return;
   ship.position.set(respawn.x, terrainHeight(respawn.x, respawn.z) + playerGroundOffset, respawn.z);
   state.flightHeight = state.flightVelocity = state.fallDistance = 0;
   state.jetpackBurn = 0;
   state.faceYaw = state.cameraOrbitYaw = respawn.yaw;
-  astronautPreviousYaw = respawn.yaw;
+  astronautMotion.previousYaw = respawn.yaw;
   ship.rotation.set(0, respawn.yaw, 0);
   state.hurtCooldown = 2;
   updateTerrainAroundPlayer();
-  resetSceneryAroundPlayer();
+  updateNearbyScenery(0);
   resetFootEffects();
+  updateSunAndKeyLight();
+  sandstorm.applyAtmosphere();
   updateHud();
 }
 
-function startOrRestartRun() {
+function setPlayerNames(names) {
+  playerNames = nameInputs.map((input, index) => {
+    const value = typeof names?.[index] === 'string' ? names[index].trim().slice(0, input.maxLength) : '';
+    input.value = value;
+    return value || input.placeholder;
+  });
+  for (const label of playerNameLabels) label.textContent = playerNames[Number(label.dataset.playerNameLabel)];
+}
+
+function startOrRestartRun(coop = false) {
+  const names = nameInputs.map(input => input.value);
+  setPlayerNames(names);
   captureGameMouse();
-  if (restartAfterDeath) {
-    const respawn = deathRespawn;
-    if (currentRunHasSave) {
-      try {
-        if (readSaves(localStorage)[activeSaveSlot]) {
-          loadSlot.value = String(activeSaveSlot);
-          loadGame();
-          restoreDeathPosition(respawn);
-          return;
-        }
-      } catch { /* Keep the current slot if the checkpoint cannot be read. */ }
-    }
-    currentRunHasSave = false;
-    resetGame({ preserveSlot: true });
-    restoreDeathPosition(respawn);
-    return;
-  }
+  setSplitScreen(coop);
   resetGame();
 }
-startButton.addEventListener('click', startOrRestartRun);
+startButton.addEventListener('click', () => startOrRestartRun());
+document.querySelector('#split-screen-start').addEventListener('click', () => startOrRestartRun(true));
 
 resize();
 sandworm.reset(ship.position, state.faceYaw, state.crystals >= 5);
 overlay.classList.add('visible');
+detailSceneSurfaces(scene);
+for (const [palette, start, end] of [
+  [[naturalGrassMaterial], grassPlacement.fadeStart, grassPlacement.fadeEnd],
+  [[materials.hill], 124, 154],
+  [[materials.mountain, materials.mountainDark, materials.scree], 760, 925],
+  [[...naturalRockMaterials, crystalMaterial], 104, 174],
+  [[blueCrystalMaterial], 100, 145],
+]) {
+  for (const material of palette) fadeSceneryMaterial(material, renderer, sceneryOrigin, start, end);
+}
+const buildingMaterials = new Set();
+for (const building of buildings) {
+  building.traverse(object => {
+    if (!object.isMesh) return;
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      buildingMaterials.add(material);
+    }
+  });
+}
+for (const material of buildingMaterials) {
+  fadeSceneryMaterial(material, renderer, sceneryCameraOrigin, 665, 845, { spatial: true });
+}
+const { blendStart, blendEnd, fadeStart, fadeEnd } = wildlifeRenderDistance;
+for (const material of alienWildlife.detailMaterials) {
+  fadeSceneryMaterial(material, renderer, sceneryCameraOrigin, blendStart, blendEnd, { spatial: true });
+}
+for (const material of alienWildlife.distanceMaterials) {
+  fadeSceneryMaterial(material, renderer, sceneryCameraOrigin, fadeStart, fadeEnd, {
+    spatial: true, fadeIn: [blendStart, blendEnd],
+  });
+}
+sceneRayTracing.prepareMaterials(scene);
 animate();
 
 // Capture C before gameplay shortcuts, while leaving save-name typing untouched.
@@ -5187,7 +6840,7 @@ window.addEventListener('keydown', (event) => {
   if (event.key.toLowerCase() !== 'c' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.target.closest?.('input, textarea, [contenteditable="true"]')) return;
   const inMainMenu = !state.running && overlay.classList.contains('visible')
-    && !pauseMenu.open && !inventory.open;
+    && !pauseMenu.open && !anyInventoryOpen();
   const selector = inMainMenu && !loadSlot.hidden ? loadSlot : null;
   if (!selector) return;
   event.preventDefault();
@@ -5216,101 +6869,728 @@ document.querySelector('#delete-save-confirm').addEventListener('click', () => {
 });
 
 function clearBaseApproach() {
-  for (const object of [...rocks, ...grassTufts, ...hills]) {
+  const garages = isSplitScreenActive() ? [garageLocation, partnerGarageLocation] : [garageLocation];
+  const distantGrass = partnerGrass.visible ? partnerGrass.children : [];
+  for (const object of [...rocks, ...partnerRocks.filter(rock => rock.visible), ...grassTufts, ...distantGrass, ...hills]) {
     if (object.userData.isBlueCrystal) continue;
-    if(Math.hypot(object.position.x-watchtowerLocation.x,object.position.z-watchtowerLocation.z)<9) {
-      object.position.x=watchtowerLocation.x+(object.position.x<watchtowerLocation.x?-12:12);
-      object.position.y=(object.userData.groundOffset===undefined?terrainHeight(object.position.x,object.position.z):footprintGroundHeight(object.position.x,object.position.z))+(object.userData.groundOffset??0.02);
+    const position = object.position;
+    const isGrass = object.material === naturalGrassMaterial;
+    const isRock = !isGrass && (rocks.includes(object) || object.userData.partnerScenery);
+    const height = isGrass ? grassPlacement.height : isRock ? stonePlacement.height : 0.02;
+    if (Math.hypot(position.x - watchtowerLocation.x, position.z - watchtowerLocation.z) < 9) {
+      positionGroundObject(object, height, watchtowerLocation.x + (position.x < watchtowerLocation.x ? -12 : 12), position.z);
     }
-    if(Math.hypot(object.position.x-treasureLocation.x,object.position.z-treasureLocation.z)<4) {
-      object.position.x=treasureLocation.x+(object.position.x<treasureLocation.x?-6:6);
-      object.position.y=(object.userData.groundOffset===undefined?terrainHeight(object.position.x,object.position.z):footprintGroundHeight(object.position.x,object.position.z))+(object.userData.groundOffset??0.02);
+    if (Math.hypot(position.x - treasureLocation.x, position.z - treasureLocation.z) < 4) {
+      positionGroundObject(object, height, treasureLocation.x + (position.x < treasureLocation.x ? -6 : 6), position.z);
     }
-    if (Math.abs(object.position.x - abandonedLocation.x) < 11 && Math.abs(object.position.z - abandonedLocation.z) < 14) {
-      object.position.x = abandonedLocation.x + (object.position.x < abandonedLocation.x ? -16 : 16);
-      object.position.y = (object.userData.groundOffset === undefined ? terrainHeight(object.position.x,object.position.z) : footprintGroundHeight(object.position.x,object.position.z)) + (rocks.includes(object) ? (object.userData.groundOffset ?? 0.18) : 0.02);
+    if (Math.abs(position.x - abandonedLocation.x) < 11 && Math.abs(position.z - abandonedLocation.z) < 14) {
+      positionGroundObject(object, height, abandonedLocation.x + (position.x < abandonedLocation.x ? -16 : 16), position.z);
+    }
+    for (const location of garages) {
+      if (garageGroundEdge(position.x, position.z, location) >= 1.15) continue;
+      const side = position.z < location.z ? -1 : 1;
+      moveGroundObject(object, height, position.x, location.z + 2 + side * 22);
     }
     const clearance = hills.includes(object) ? 60 : 12 * baseLayout.scale;
-    if (Math.abs(object.position.x) < clearance && Math.abs(object.position.z - baseLocation.z) < clearance) {
-      object.position.x += object.position.x < 0 ? -clearance - 4 : clearance + 4;
-      object.position.y = (object.userData.groundOffset === undefined ? terrainHeight(object.position.x,object.position.z) : footprintGroundHeight(object.position.x,object.position.z)) + (rocks.includes(object) ? (object.userData.groundOffset ?? 0.18) : 0.02);
+    if (Math.abs(position.x) < clearance && Math.abs(position.z - baseLocation.z) < clearance) {
+      positionGroundObject(object, height, position.x + (position.x < 0 ? -clearance - 4 : clearance + 4), position.z);
     }
   }
 }
 
-function refreshTradingTerminal() {
-  const english = document.documentElement.lang === 'en';
-  document.querySelector('#trade-balance').textContent = `${state.cors} Cors`;
-  document.querySelector('#sell-balance').textContent = `${state.cors} Cors`;
-  const list = document.querySelector('#trade-products');
-  list.replaceChildren();
-  for (const item of catalog) {
-    const card = document.createElement('article');
-    const title = document.createElement('h3');
-    title.textContent = (english ? item.english : item.name) + (item.id === 'laser' ? ` (${state.laserLevel}/3)` : item.id === 'jetpack' ? ` (${state.jetpackLevel}/2)` : item.id === 'scanner' ? ` (${state.scannerLevel}/3)` : '');
-    const price = document.createElement('p'); price.textContent = `${item.cors} Cors`;
-    const button = document.createElement('button'); button.type = 'button'; button.dataset.product = item.id;
-    const maximum = item.id === 'medical' ? state.health >= 100 : item.id === 'laser' ? state.laserLevel >= 3 : item.id === 'jetpack' ? state.jetpackLevel >= 2 : item.id === 'scanner' ? state.scannerLevel >= 3 : item.id === 'passkey' ? state.passKey >= 1 : false;
-    button.textContent = maximum ? (english ? 'Maximum reached' : 'Maximum erreicht') : (english ? 'Buy' : 'Kaufen');
-    button.disabled = maximum || state.cors < item.cors;
-    button.addEventListener('click', () => {
-      const result = purchase(state, item.id);
-      audio.play(result === 'success' ? 'buy' : 'ui');
-      document.querySelector('#trade-status').textContent = result === 'success' ? 'Kauf erfolgreich.' : 'Kauf nicht möglich.';
-      updateHud(); updateInventoryResources(); refreshTradingTerminal();
-    });
-    card.append(title, price, button); list.append(card);
+const truckClimbCameraOffset = new THREE.Vector3(3.55, 2.18, 3.72);
+const truckClimbLookTarget = new THREE.Vector3();
+
+function openVehicleCallMenu(partner) {
+  const items = partner ? partnerVitals : state;
+  if (!state.truckRepaired && !items.spacecraftRepaired) return;
+  vehicleCallPartner = partner;
+  vehicleCallPlayer.hidden = !isSplitScreenActive();
+  vehicleCallPlayer.textContent = playerNames[partner ? 1 : 0];
+  vehicleCallStatus.textContent = '';
+  for (const button of vehicleCallButtons) {
+    button.disabled = button.dataset.callVehicle === 'truck' ? !state.truckRepaired : !items.spacecraftRepaired;
   }
-  const sales = document.querySelector('#trade-sales');
-  sales.replaceChildren();
-  for (const item of resourceMarket) {
-    const count = resourceAmount(state, item.id);
-    const card = document.createElement('article');
-    const title = document.createElement('h3');
-    title.textContent = `${english ? item.english : item.name} · ${count} ${english ? 'items' : 'Stück'}`;
-    card.append(title);
-    for (const all of [false, true]) {
-      const amount = all ? count : 1;
-      const button = document.createElement('button'); button.type = 'button';
-      if (all) button.dataset.sellAll = item.id; else button.dataset.sell = item.id;
-      button.textContent = `${all ? (english ? 'Sell all' : 'Alle verkaufen') : (english ? 'Sell 1' : '1 verkaufen')} · +${amount * item.cors} Cors`;
-      button.disabled = count < 1;
-      button.addEventListener('click', () => {
-        const result = sellResource(state, item.id, amount);
-        audio.play(result === 'success' ? 'buy' : 'ui');
-        document.querySelector('#sell-status').textContent = result === 'success' ? 'Rohstoffe verkauft.' : 'Verkauf nicht möglich.';
-        updateHud(); updateInventoryResources(); refreshTradingTerminal();
-      });
-      card.append(button);
-    }
-    sales.append(card);
-  }
-}
-function openTradingTerminal() {
-  if (!state.running || pauseMenu.open || inventory.open || (tradeMenu.open || archiveMenu.open || towerMenu.open) || !planetaryBase.canTrade(ship.position)) return;
-  pausedAt = performance.now();
   state.laserActive = state.jetpackActive = false;
-  activeKeys.clear(); updateMovementInputs();
+  state.mouseMoveUntil = 0;
   state.depthVelocity = state.steerVelocity = 0;
-  document.querySelector('#trade-status').textContent = '';
-  audio.silence(); audio.play('ui');
-  refreshTradingTerminal(); tradeMenu.showModal();
+  activeKeys.clear();
+  clearControllerInput();
+  updateMovementInputs();
+  splitScreenPartner.stop();
+  pausedAt = performance.now();
+  vehicleCallMenu.showModal();
+  vehicleCallButtons.find(button => !button.disabled)?.focus();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
-function openWatchtowerTerminal() {
-  if(!state.running || inventory.open || pauseMenu.open || tradeMenu.open || archiveMenu.open || towerMenu.open || !watchtower.nearTerminal(ship.position))return;
+
+function findVehicleCallSpot(position, yaw, vehicle, truck) {
+  const halfWidth = truck ? 4.3 : 8.2;
+  const halfLength = truck ? 7.4 : 9.2;
+  const radius = Math.hypot(halfWidth, halfLength);
+  const otherPlayer = isSplitScreenActive() ? (vehicleCallPartner ? ship.position : splitScreenPartner.avatar.position) : null;
+  const sin = Math.sin(yaw);
+  const cos = Math.cos(yaw);
+  for (const distance of truck ? [13, 18, 24] : [19, 25, 32]) {
+    for (const angle of [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, 3 * Math.PI / 4, -3 * Math.PI / 4, Math.PI]) {
+      const x = position.x + Math.sin(yaw + angle) * distance;
+      const z = position.z + Math.cos(yaw + angle) * distance;
+      if (otherPlayer && Math.hypot(x - otherPlayer.x, z - otherPlayer.z) < radius + 2) continue;
+      const y = terrainHeight(x, z);
+      const pose = { x, y: y - 0.3, z, yaw };
+      if (truckTouchesStructure(pose, halfWidth, halfLength, 8, vehicle)) continue;
+      if (truckRockContacts(pose, halfWidth, halfLength, 0.45).next().value) continue;
+      let low = y, high = y;
+      for (const dx of [-halfWidth, halfWidth]) for (const dz of [-halfLength, halfLength]) {
+        const ground = terrainHeight(x + dx * cos + dz * sin, z - dx * sin + dz * cos);
+        low = Math.min(low, ground);
+        high = Math.max(high, ground);
+      }
+      if (high - low <= (truck ? 1.5 : 1.2)) return { x, z, yaw };
+    }
+  }
+  return null;
+}
+
+function callVehicle(kind) {
+  const truck = kind === 'truck';
+  const partner = vehicleCallPartner;
+  const items = partner ? partnerVitals : state;
+  if (!vehicleCallMenu.open || !(truck ? state.truckRepaired : items.spacecraftRepaired)) return;
+  const ownGarage = partner ? partnerVehicles.garage : garage;
+  const ownSpacecraft = partner ? partnerVehicles.spacecraft : spacecraft;
+  const avatar = partner ? splitScreenPartner.avatar : ship;
+  const yaw = partner ? avatar.rotation.y : state.faceYaw;
+  const spot = findVehicleCallSpot(avatar.position, yaw, truck ? ownGarage.truck : ownSpacecraft.group, truck);
+  if (!spot) {
+    vehicleCallStatus.textContent = 'Hier ist kein freier Stellplatz in der Nähe.';
+    return;
+  }
+  if (truck) {
+    const parked = [spot.x, spot.z, spot.yaw];
+    if (partner) {
+      partnerVehicles.drive.restore(parked);
+      ownGarage.applyTruckPose(partnerVehicles.drive.state);
+    } else setTruckLocation(parked);
+    ownGarage.resetTruckDoor();
+  } else {
+    const origin = partner ? partnerSpacecraftLocation : spacecraftLocation;
+    ownSpacecraft.setBoarded(false, true);
+    ownSpacecraft.resetFlight([spot.x - origin.x, spot.z - origin.z, spot.yaw]);
+  }
+  curseMessage.show(truck ? 'Space-Truck angekommen.' : 'Raumschiff angekommen.', { keepHistory: false });
+  (partner ? partnerAudio : audio)?.play('door');
+  vehicleCallMenu.close();
+}
+
+for (const button of vehicleCallButtons) {
+  button.addEventListener('click', () => callVehicle(button.dataset.callVehicle));
+}
+document.querySelector('#vehicle-call-close').addEventListener('click', () => vehicleCallMenu.close());
+vehicleCallMenu.addEventListener('close', () => {
+  if (pausedAt !== null) dayStartedAt += performance.now() - pausedAt;
+  pausedAt = null;
+  if (state.running) captureGameMouse();
+});
+
+function setTruckLocation(saved) {
+  truckDrive.restore(saved);
+  garage.applyTruckPose(truckDrive.state);
+}
+
+function truckTouchesStructure(pose, halfWidth, halfLength, height = 6.1, ownTruck = garage.truck) {
+  const overlaps = box => pose.y < box.top && pose.y + height > box.bottom
+    && truckOverlapsBox(pose, box, halfWidth, halfLength);
+  if (garage.garageObstacles.some(overlaps) || truckBuildingObstacles.some(overlaps)) return true;
+  const secondary = isSplitScreenActive() ? partnerVehicles : null;
+  if (secondary?.garage.garageObstacles.some(overlaps)) return true;
+  const vehicles = secondary ? [spacecraft.group, secondary.spacecraft.group, garage.truck, secondary.garage.truck] : [spacecraft.group, garage.truck];
+  for (const vehicle of vehicles) {
+    if (vehicle === ownTruck || Math.hypot(vehicle.position.x - pose.x, vehicle.position.z - pose.z) >= 23) continue;
+    const { min, max } = truckSpacecraftBounds.setFromObject(vehicle);
+    if (overlaps({ x: (min.x + max.x) / 2, z: (min.z + max.z) / 2, bottom: min.y, top: max.y,
+      halfWidth: (max.x - min.x) / 2, halfLength: (max.z - min.z) / 2 })) return true;
+  }
+  return false;
+}
+
+function* truckRockContacts(pose, halfWidth, halfLength, minimumRadius = 0) {
+  for (const rock of [...rocks, ...partnerRocks]) {
+    const radius = rock.userData.hitRadius ?? 0;
+    if (!rock.visible || radius <= 0 || radius < minimumRadius || Math.abs(rock.position.x - pose.x) > radius + 8
+      || Math.abs(rock.position.z - pose.z) > radius + 8) continue;
+    if (truckOverlapsBox(pose, { x: rock.position.x, z: rock.position.z, halfWidth: radius * 0.78, halfLength: radius * 0.78 },
+      halfWidth, halfLength)) yield rock;
+  }
+}
+
+function truckDriveBlocked(pose, ownTruck = garage.truck) {
+  if (truckTouchesStructure(pose, undefined, undefined, 6.1, ownTruck)) return true;
+  for (const rock of truckRockContacts(pose, undefined, undefined, 0.76)) {
+    if (rock.userData.isCrystal) return true;
+  }
+  return false;
+}
+
+function truckExitBlocked(point, ownTruck = garage.truck) {
+  const pose = { x: point.x, y: point.y - 1, z: point.z, yaw: 0 };
+  return truckTouchesStructure(pose, 0.43, 0.43, 2.05, ownTruck) || !truckRockContacts(pose, 0.43, 0.43, 0.76).next().done;
+}
+
+function findTruckExit(vehicleGarage, drive) {
+  const besideDoor = vehicleGarage.entryPath[0];
+  if (!truckExitBlocked(besideDoor, vehicleGarage.truck)) return besideDoor;
+  const yaw = drive.state.yaw;
+  for (const [x, z] of [[-4, 1.32], [0, -7.3], [0, 7.3], [5.5, 0]]) {
+    const spot = new THREE.Vector3(x, 0, z).applyAxisAngle(camera.up, yaw).add(vehicleGarage.truck.position);
+    spot.y = terrainHeight(spot.x, spot.z) + 1;
+    if (!truckExitBlocked(spot, vehicleGarage.truck)) return spot;
+  }
+  return null;
+}
+
+function safeTruckExit() {
+  return findTruckExit(garage, truckDrive) ?? garage.entryPath[0];
+}
+
+function driveSpaceTruck(delta) {
+  const touch = new Set(truckTouchInput.values());
+  const forward = activeKeys.has('w') || activeKeys.has('arrowup') || touch.has('forward');
+  const backward = activeKeys.has('s') || activeKeys.has('arrowdown') || touch.has('reverse');
+  const left = activeKeys.has('a') || activeKeys.has('arrowleft') || touch.has('left');
+  const right = activeKeys.has('d') || activeKeys.has('arrowright') || touch.has('right');
+  const locked = playerPanel() || !garage.isTruckDoorClosed();
+  const throttle = locked ? 0 : THREE.MathUtils.clamp(Number(forward) - Number(backward) - controllerInput.y, -1, 1);
+  const steer = locked ? 0 : THREE.MathUtils.clamp(Number(left) - Number(right) - controllerInput.x, -1, 1);
+  clearBaseApproach();
+  const pose = truckDrive.state;
+  const { x, z } = pose;
+  truckDrive.update(delta, throttle, steer, locked || activeKeys.has('space') || controllerInput.jetpack || touch.has('brake'), truckDriveBlocked);
+  if (pose.x !== x || pose.z !== z) {
+    for (const rock of truckRockContacts(pose)) {
+      if (rock.userData.isCrystal) continue;
+      const { min, max } = truckRockBounds.setFromObject(rock);
+      if (max.y >= pose.y - 0.45 && min.y < pose.y + 6.1) shatterRock(rock, rock.position);
+    }
+  }
+  garage.applyTruckPose(pose);
+}
+
+function syncTruckRepairProps() {
+  syncPartnerVehicleProgress();
+  abandonedBuilding.setTruckCanisterCollected(state.truckCanister);
+  garage.showTruckRepair(state.truckBumper === 1, state.truckRepaired === 1);
+}
+
+function availableTruckPart(position = ship.position) {
+  if (!state.running || state.truckRepaired || truckRide || aboardSpacecraft || isSleeping || playerPanel(position !== ship.position) || globalDialog()) return null;
+  if (!state.truckCanister) {
+    const canister = abandonedBuilding.nearTruckCanister(position);
+    if (canister) return { canister };
+  }
+  if (!state.truckBumper && garage.nearTruckBumper(position)) return { bumper: true };
+  return null;
+}
+
+function updateTruckPartHint() {
+  const part = availableTruckPart();
+  truckPartHint.hidden = !part;
+  if (!part) return;
+  const text = part.canister ? 'F · Gelben Kanister nehmen' : 'F · Stoßstange nehmen';
+  if (truckPartHint.dataset.label !== text) {
+    truckPartHint.textContent = text;
+    truckPartHint.dataset.label = text;
+  }
+}
+
+function collectTruckPart(position = ship.position) {
+  const part = availableTruckPart(position);
+  if (!part) return false;
+  if (part.canister) state.truckCanister = part.canister;
+  else state.truckBumper = 1;
+  syncTruckRepairProps();
+  updateInventoryResources();
+  updateTruckPartHint();
+  audio.play('buy');
+  curseMessage.show(part.canister ? 'Gelber Kanister geborgen' : 'Stoßstange geborgen', { keepHistory: false });
+  return true;
+}
+
+function openTruckRepairMenu(partner = false) {
+  const supplies = partner ? partnerVitals : state;
+  const requirements = [
+    ['canister', state.truckCanister > 0],
+    ['copper', supplies.copper >= TRUCK_COPPER_COST, `${Math.min(supplies.copper, TRUCK_COPPER_COST)} / ${TRUCK_COPPER_COST}`],
+    ['bumper', state.truckBumper === 1],
+  ];
+  for (const [part, ready, count] of requirements) {
+    const status = document.querySelector(`#truck-repair-${part}`);
+    status.textContent = count ?? (ready ? 'Vorhanden' : 'Fehlt');
+    status.classList.toggle('is-ready', ready);
+  }
+  truckRepairConfirm.disabled = !canRepairTruck(state, supplies);
+  state.laserActive = state.jetpackActive = false;
+  state.depthVelocity = state.steerVelocity = state.mouseMoveUntil = 0;
+  activeKeys.clear();
+  clearControllerInput();
+  updateMovementInputs();
+  pausedAt = performance.now();
+  truckRepairMenu.dataset.partner = String(partner);
+  truckRepairMenu.showModal();
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
+}
+
+function updateSpaceTruckHint() {
+  truckDrivingHint.hidden = truckRide?.phase !== 'seated' || Boolean(playerPanel() || globalDialog()) || !state.running;
+  truckTouchControls.hidden = truckDrivingHint.hidden;
+  const controls = controllerUsing ? 'Linker Stick · Fahren und lenken, rechter Stick · Zielen, LB/L1 halten · Umsehen, RT/R2 · Laser, A/✕ · Bremsen, R3 · Ansicht'
+    : 'W · Gas, S · Rückwärts, A/D · Lenken, Leertaste · Bremsen, P · Ansicht';
+  if (truckDrivingHint.dataset.label !== controls) {
+    truckDrivingHint.dataset.label = controls;
+    truckDrivingHint.textContent = controls;
+  }
+  const atDoor = garage.nearTruckDoor(ship.position);
+  const canShowHint = state.running && !aboardSpacecraft && !playerPanel() && !globalDialog();
+  garageLockHint.hidden = !canShowHint || truckRide !== null || !garage.nearLockedGate(ship.position);
+  spaceTruckHint.hidden = !canShowHint || (!truckRide && !atDoor && !garage.nearTruck(ship.position));
+  if (spaceTruckHint.hidden) return;
+  const moving = Math.abs(truckDrive.state.speed) > 0.05;
+  const text = truckRide ? ({
+    boarding: 'Steigt ein …', seated: moving ? 'Zum Aussteigen anhalten' : 'F · Aus dem Space-Truck aussteigen',
+    'opening-exit': 'Seitentür öffnet sich …', exiting: 'Steigt aus …',
+  })[truckRide.phase] : atDoor
+    ? garage.isTruckDoorOpen() ? 'F · In den Space-Truck einsteigen'
+      : garage.isTruckDoorOpening() ? 'Seitentür öffnet sich …' : 'F · Seitentür öffnen'
+    : 'F · Space-Truck prüfen';
+  spaceTruckHint.disabled = truckRide ? truckRide.phase !== 'seated' || moving : atDoor && garage.isTruckDoorOpening();
+  if (spaceTruckHint.dataset.label !== text) {
+    spaceTruckHint.dataset.label = text;
+    spaceTruckHint.textContent = text;
+  }
+}
+
+function interactWithSpaceTruck() {
+  updateSpaceTruckHint();
+  if (spaceTruckHint.hidden || spaceTruckHint.disabled) return;
+  if (truckRide) {
+    if (truckExitBlocked(garage.entryPath[0])) {
+      curseMessage.show('Neben der Fahrertür ist kein Platz zum Aussteigen.', { keepHistory: false });
+      return;
+    }
+    truckRide.phase = 'opening-exit';
+    garage.setTruckDoor(true);
+    audio.play('door', 0.65, garage.entryPath[0]);
+  } else if (garage.nearTruckDoor(ship.position)) {
+    if (garage.isTruckDoorOpen()) {
+      if (!state.truckRepaired) {
+        openTruckRepairMenu();
+        updateSpaceTruckHint();
+        return;
+      }
+      curseMessage.hide();
+      const climb = createTruckClimb(garage.climbSteps, garage.climbRails, garage.entryPath.at(-1), truckDrive.state.yaw);
+      truckRide = {
+        phase: 'boarding', elapsed: 0, ...createTruckView(),
+        climb,
+        approachStart: ship.position.clone(),
+        approachDuration: THREE.MathUtils.clamp(ship.position.distanceTo(climb.start) / 2, 0.22, 1.15),
+        rung: 0,
+        previousView: { faceYaw: state.faceYaw, cameraOrbitYaw: state.cameraOrbitYaw,
+          cameraPitch: state.cameraPitch, firstPerson: state.firstPerson },
+      };
+      activeKeys.clear();
+      state.depthInput = state.steer = state.depthVelocity = state.steerVelocity = 0;
+      state.flightHeight = state.flightVelocity = state.fallDistance = state.jetpackBurn = 0;
+      state.laserActive = state.jetpackActive = state.sprinting = false;
+      for (const flame of jetpackFlames.children) flame.visible = false;
+      captureGameMouse();
+    } else {
+      garage.setTruckDoor(true);
+      audio.play('door', 0.65, garage.entryPath[0]);
+    }
+  } else {
+    audio.play('ui');
+    curseMessage.show(state.truckRepaired ? 'Space-Truck repariert · Einstieg möglich'
+      : 'Space-Truck beschädigt · Reparatur erforderlich', { keepHistory: false });
+  }
+  updateSpaceTruckHint();
+}
+
+function updateTruckRide(delta) {
+  if (truckRide.phase === 'seated') driveSpaceTruck(delta);
+  if (truckRide.phase === 'opening-exit' && garage.isTruckDoorOpen()) {
+    truckRide.phase = 'exiting';
+    truckRide.elapsed = 0;
+    truckRide.approachStart = garage.entryPath[0];
+    truckRide.approachDuration = 0.27;
+    truckRide.climb = createTruckClimb(garage.climbSteps, garage.climbRails, garage.entryPath.at(-1), truckDrive.state.yaw);
+    truckRide.rung = null;
+  }
+  const boarding = truckRide.phase === 'boarding';
+  const climbing = boarding || truckRide.phase === 'exiting';
+  if (!climbing) {
+    ship.position.copy(garage.entryPath.at(-1));
+    state.faceYaw = truckDrive.state.yaw;
+    ship.rotation.copy(garage.truck.rotation);
+    updateRunAnimation(delta, 0, 1, 0);
+    applySeatedPose();
+    return;
+  }
+  const truckClimb = truckRide.climb;
+  const duration = truckRide.approachDuration + truckClimb.duration;
+  truckRide.elapsed = Math.min(duration, truckRide.elapsed + delta);
+  const time = boarding ? truckRide.elapsed : duration - truckRide.elapsed;
+  if (time < truckRide.approachDuration) {
+    const progress = THREE.MathUtils.smoothstep(time, 0, truckRide.approachDuration);
+    ship.position.copy(truckRide.approachStart).lerp(truckClimb.start, progress);
+    if (boarding) {
+      const previous = truckRide.previousView.faceYaw;
+      const angle = truckDrive.state.yaw - Math.PI / 2 - previous;
+      const turn = Math.atan2(Math.sin(angle), Math.cos(angle));
+      state.faceYaw = previous + turn * progress;
+    } else state.faceYaw = truckDrive.state.yaw - Math.PI / 2;
+    ship.rotation.set(0, state.faceYaw, 0);
+    updateRunAnimation(delta, Math.sin(progress * Math.PI) * 0.36, boarding ? 1 : -1, 0);
+  } else {
+    const frame = truckClimb.sample(time - truckRide.approachDuration);
+    poseTruckClimb(frame, delta);
+    if (truckRide.rung !== frame.rung) {
+      if (truckRide.rung !== null && frame.rung > 0) audio.play('metalStep', 0.62, ship.position);
+      truckRide.rung = frame.rung;
+    }
+  }
+  if (truckRide.elapsed < duration) return;
+  if (boarding) {
+    truckRide.phase = 'seated';
+    garage.setTruckDoor(false);
+    audio.play('door', 0.45, garage.entryPath[0]);
+    applySeatedPose();
+  } else {
+    finishTruckExit();
+  }
+}
+
+function poseTruckClimb(frame, delta) {
+  ship.position.copy(frame.body);
+  state.faceYaw = frame.yaw;
+  ship.rotation.set(0, frame.yaw, 0);
+  ship.updateWorldMatrix(true, false);
+  updateRunAnimation(delta, 0, 1, 0);
+  upperBody.position.y = -frame.crouch;
+  chestRig.rotation.x = frame.lean;
+  headRig.rotation.set(-frame.lean * 0.4 + frame.crouch * 0.48, 0, 0);
+  for (const [index, rig] of limbRig.entries()) {
+    const { base } = rig;
+    const sole = ship.worldToLocal(frame.feet[index]);
+    const foot = sole.add(base.bootPosition.clone().sub(base.bootSolePosition));
+    const ankle = foot.clone().add(new THREE.Vector3(0, 0.055, -0.045));
+    const hip = base.hipPosition.clone();
+    hip.y -= 0.035 + frame.crouch * 0.62;
+    const reach = hip.clone().sub(ankle);
+    const limit = astronautAnatomy.thigh + astronautAnatomy.shin - 0.012;
+    if (reach.length() > limit) hip.copy(ankle).add(reach.setLength(limit));
+    poseAstronautLeg(rig, hip, ankle, foot, new THREE.Euler());
+    rig.shoulder.position.copy(base.shoulderPosition).sub(chestRestPosition)
+      .applyQuaternion(chestRig.quaternion).add(chestRig.position).add(upperBody.position);
+    rig.shoulderRing.position.copy(rig.shoulder.position)
+      .add(base.shoulderRingPosition.clone().sub(base.shoulderPosition));
+    const hand = base.glovePosition.clone().add(upperBody.position);
+    const gripTarget = ship.worldToLocal(frame.hands[index]);
+    rig.glove.position.copy(hand).lerp(gripTarget, frame.grip);
+    poseAstronautArms(rig, { wristRotation: rig.glove.quaternion });
+    poseAstronautHand(rig, frame.grip);
+    rig.isFootPlanted = false;
+  }
+}
+
+function finishTruckExit(immediate = false) {
+  truckLaserFiring = false;
+  primaryTruckLaser.stop(true);
+  ship.position.copy(immediate ? safeTruckExit() : garage.entryPath[0]);
+  truckDrive.state.speed = 0;
+  garage.applyTruckPose(truckDrive.state);
+  Object.assign(state, truckRide.previousView);
+  ship.rotation.set(0, state.faceYaw, 0);
+  truckRide = null;
+  truckTouchInput.clear();
+  if (immediate) garage.resetTruckDoor();
+  else {
+    garage.setTruckDoor(false);
+    audio.play('door', 0.45, garage.entryPath[0]);
+  }
+  activeKeys.clear();
+  updateMovementInputs();
+  setDefaultCameraPerspective();
+}
+
+spaceTruckHint.addEventListener('click', interactWithSpaceTruck);
+for (const button of truckTouchControls.querySelectorAll('[data-truck-control]')) {
+  button.addEventListener('pointerdown', event => {
+    if (truckTouchControls.hidden) return;
+    event.preventDefault();
+    button.setPointerCapture(event.pointerId);
+    truckTouchInput.set(event.pointerId, button.dataset.truckControl);
+  });
+  button.addEventListener('lostpointercapture', event => truckTouchInput.delete(event.pointerId));
+}
+truckPartHint.addEventListener('click', () => collectTruckPart());
+document.querySelector('#truck-repair-close').addEventListener('click', () => truckRepairMenu.close());
+truckRepairConfirm.addEventListener('click', () => {
+  const supplies = truckRepairMenu.dataset.partner === 'true' ? partnerVitals : state;
+  if (!state.running || !truckRepairMenu.open || !repairTruck(state, supplies)) return;
+  syncTruckRepairProps();
+  updateInventoryResources();
+  audio.play('buy');
+  truckRepairMenu.close();
+  curseMessage.show('Space-Truck repariert · Einstieg möglich', { keepHistory: false });
+});
+truckRepairMenu.addEventListener('close', () => {
+  if (pausedAt !== null) dayStartedAt += performance.now() - pausedAt;
+  pausedAt = null;
+  updateSpaceTruckHint();
+  if (state.running) captureGameMouse();
+});
+
+function refreshTradingTerminal(partner = false) {
+  const { buy, sell, prefix } = tradingWindows[Number(partner)];
+  const english = document.documentElement.lang === 'en';
+  const wallet = partner ? partnerVitals : state;
+  buy.querySelector(`#${prefix}trade-balance`).textContent = `${wallet.cors} Cors`;
+  sell.querySelector(`#${prefix}sell-balance`).textContent = `${wallet.cors} Cors`;
+  const list = buy.querySelector('.trade-products');
+  for (const item of catalog) {
+    let button = list.querySelector(`[data-product="${item.id}"]`);
+    if (!button) {
+      const card = document.createElement('article');
+      const price = document.createElement('p');
+      price.textContent = `${item.cors} Cors`;
+      button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.product = item.id;
+      button.addEventListener('click', () => {
+        const result = item.id === 'passkey' ? purchase(state, item.id, wallet) : purchase(wallet, item.id);
+        (partner ? partnerAudio : audio).play(result === 'success' ? 'buy' : 'ui');
+        buy.querySelector('.trade-status').textContent = result === 'success' ? 'Kauf erfolgreich.' : 'Kauf nicht möglich.';
+        updateHud();
+        updateInventoryResources();
+      });
+      card.append(document.createElement('h3'), price, button);
+      list.append(card);
+    }
+    button.parentElement.firstChild.textContent = (english ? item.english : item.name) + (item.id === 'laser' ? ` (${wallet.laserLevel}/3)` : item.id === 'jetpack' ? ` (${wallet.jetpackLevel}/2)` : item.id === 'scanner' ? ` (${wallet.scannerLevel}/3)` : '');
+    const maximum = item.id === 'medical' ? wallet.health >= 100 : item.id === 'laser' ? wallet.laserLevel >= 3 : item.id === 'jetpack' ? wallet.jetpackLevel >= 2 : item.id === 'scanner' ? wallet.scannerLevel >= 3 : item.id === 'passkey' ? state.passKey >= 1 : false;
+    button.textContent = maximum ? (english ? 'Maximum reached' : 'Maximum erreicht') : (english ? 'Buy' : 'Kaufen');
+    button.disabled = maximum || wallet.cors < item.cors;
+  }
+  const sales = sell.querySelector('.trade-sales');
+  for (const item of resourceMarket) {
+    const count = resourceAmount(wallet, item.id);
+    let card = sales.querySelector(`[data-resource="${item.id}"]`);
+    if (!card) {
+      card = document.createElement('article');
+      card.dataset.resource = item.id;
+      card.append(document.createElement('h3'));
+      for (const all of [false, true]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset[all ? 'sellAll' : 'sell'] = item.id;
+        button.addEventListener('click', () => {
+          const amount = all ? resourceAmount(wallet, item.id) : 1;
+          const result = sellResource(wallet, item.id, amount);
+          (partner ? partnerAudio : audio).play(result === 'success' ? 'buy' : 'ui');
+          sell.querySelector(`#${prefix}sell-status`).textContent = result === 'success' ? 'Rohstoffe verkauft.' : 'Verkauf nicht möglich.';
+          updateHud();
+          updateInventoryResources();
+        });
+        card.append(button);
+      }
+      sales.append(card);
+    }
+    card.firstChild.textContent = `${english ? item.english : item.name} · ${count} ${english ? 'items' : 'Stück'}`;
+    [...card.querySelectorAll('button')].forEach((button, index) => {
+      const all = index === 1;
+      const amount = all ? count : 1;
+      button.textContent = `${all ? (english ? 'Sell all' : 'Alle verkaufen') : (english ? 'Sell 1' : '1 verkaufen')} · +${amount * item.cors} Cors`;
+      button.disabled = count < 1;
+    });
+  }
+}
+
+function refreshOpenTradingWindows() {
+  if (playerTradeWindow()) refreshTradingTerminal();
+  if (playerTradeWindow(true)) refreshTradingTerminal(true);
+}
+
+function interactAsPartner() {
+  if (!isSplitScreenActive() || screenshotMode || isSleeping || playerPanel(true) || globalDialog()) return;
+  getPartnerInteraction()?.activate?.();
+}
+partnerTradeHint.addEventListener('click', interactAsPartner);
+
+function enterPartnerVehicle(mode) {
+  if (mode === 'spacecraft' && !partnerVitals.spacecraftRepaired) return;
+  splitScreenPartner.stop();
+  partnerVehicles.enter(mode);
+  partnerVehicles.follow(splitScreenPartner.avatar, splitScreenPartner.camera);
+  splitScreenPartner.avatar.visible = false;
+  partnerAudio?.play(mode === 'truck' ? 'door' : 'canopy');
+}
+
+function getPartnerInteraction() {
+  const position = splitScreenPartner.avatar.position;
+  if (partnerOnLift || playerDeaths[1]) return null;
+  if (nearbyPlayerGrave(1)) return { label: 'Sachen aus dem Grab holen', activate: () => recoverPlayerGrave(1) };
+  if (partnerSeatedBench) return { label: 'Aufstehen', activate: togglePartnerBenchSeat };
+  if (partnerVehicles?.mode === 'truck') {
+    return {
+      label: Math.abs(partnerVehicles.drive.state.speed) > 0.05 ? 'Zum Aussteigen anhalten' : 'Aus dem Space-Truck aussteigen',
+      activate: () => {
+        const exit = partnerVehicles.leave(() => findTruckExit(partnerVehicles.garage, partnerVehicles.drive));
+        if (exit) {
+          partnerAudio?.play('door');
+          leavePartnerVehicle(exit, partnerVehicles.drive.state.yaw);
+        }
+      },
+    };
+  }
+  if (partnerVehicles?.mode === 'spacecraft') {
+    return partnerVehicles.spacecraft.isLanded()
+      ? { label: 'Raumschiff verlassen', activate: () => { partnerVehicles.leave(); partnerAudio?.play('canopy'); } }
+      : { label: 'Zum Aussteigen landen' };
+  }
+  if (partnerVehicles?.garage.nearLockedGate(position)) {
+    return { label: 'Garage verschlossen · Lies den letzten Eintrag im verlassenen Gebäude.' };
+  }
+  if (partnerVehicles?.garage.nearTruckDoor(position)) {
+    if (!state.truckRepaired) return { label: 'Space-Truck reparieren', activate: () => openTruckRepairMenu(true) };
+    return { label: 'In den Space-Truck einsteigen', activate: () => enterPartnerVehicle('truck') };
+  }
+  if (partnerVehicles?.spacecraft.nearEntrance(position)) {
+    if (!partnerVitals.spacecraftRepaired) {
+      return { label: 'Raumschiff reparieren', activate: () => repairSpacecraftForPlayer(true) };
+    }
+    return { label: 'In Raumschiff einsteigen', activate: () => enterPartnerVehicle('spacecraft') };
+  }
+  if (watchtower.nearTerminal(position)) {
+    return { label: 'Wachturm-Terminal öffnen', activate: () => openWatchtowerTerminal(true) };
+  }
+  if (watchtower.lift.near(position)) {
+    return { label: watchtower.lift.hint(position).replace(/^F · /, ''), activate: () => activateTowerLift(true) };
+  }
+  if (spaceTreasure.near(position, state, partnerVitals)) {
+    return {
+      label: !state.treasureExcavated ? 'Space-Schatztruhe ausgraben'
+        : state.treasureOpened ? 'Landestütze bergen' : 'Space-Schatztruhe öffnen',
+      activate: () => interactWithTreasure(true),
+    };
+  }
+  const part = availableTruckPart(position);
+  if (part) return {
+    label: part.canister ? 'Gelben Kanister nehmen' : 'Stoßstange nehmen',
+    activate: () => collectTruckPart(position),
+  };
+  if (abandonedBuilding.nearTerminal(position)) {
+    return {
+      label: state.archiveActivated ? 'Notfallarchiv lesen' : 'Archivterminal aktivieren · 50 Cors',
+      activate: () => openArchiveTerminal(true),
+    };
+  }
+  if (abandonedBuilding.nearDoor(position) && !state.abandonedUnlocked) {
+    if (!state.passKey) return { label: 'Pass-Key am Handelsterminal kaufen' };
+    return { label: 'Tür mit Pass-Key aufschließen', activate: unlockAbandonedBuilding };
+  }
+  if (!truckRide && garage.nearTruck(position)) {
+    if (!state.truckRepaired) return { label: 'Space-Truck reparieren', activate: () => openTruckRepairMenu(true) };
+    if (garage.nearTruckDoor(position) && garage.isTruckDoorClosed()) {
+      return {
+        label: 'Seitentür öffnen',
+        activate: () => {
+          garage.setTruckDoor(true);
+          partnerAudio?.play('door', 0.65, garage.entryPath[0]);
+        },
+      };
+    }
+  }
+  const bench = planetaryBase.nearestBench(position);
+  if (bench && bench !== seatedBench && splitScreenPartner.motionState.flightHeight <= 0.2) {
+    return { label: 'Hinsetzen', activate: togglePartnerBenchSeat };
+  }
+  if (planetaryBase.canTrade(position)) return { label: 'Handelsterminal öffnen', activate: () => openTradingTerminal(true) };
+  return null;
+}
+
+function unlockAbandonedBuilding() {
+  if (!state.passKey || state.abandonedUnlocked) return;
+  state.abandonedUnlocked = 1;
+  abandonedBuilding.setUnlocked(true);
+  audio.play('door', 1, { x: abandonedLocation.x, y: abandonedLocation.ground + 2, z: abandonedLocation.z + 8 });
+}
+
+function openTradingTerminal(partner = false) {
+  const position = partner ? splitScreenPartner.avatar.position : ship.position;
+  if (!state.running || playerDeaths[Number(partner)] || playerPanel(partner) || globalDialog() || isSleeping || screenshotMode
+    || !planetaryBase.canTrade(position)) return;
+  const { buy, sell } = tradingWindows[Number(partner)];
+  const split = isSplitScreenActive();
+  const tools = playerTools[Number(partner)];
+  tools.jetpack.release();
+  tools.laser.release();
+  if (partner) {
+    splitScreenPartner.stop();
+    partnerAudio.silence();
+    partnerAudio.play('ui');
+  } else {
+    state.laserActive = state.jetpackActive = truckLaserFiring = false;
+    state.mouseMoveUntil = 0;
+    activeKeys.clear();
+    clearControllerInput();
+    updateMovementInputs();
+    state.depthVelocity = state.steerVelocity = 0;
+    audio.silence();
+    audio.play('ui');
+  }
+  for (const dialog of [buy, sell]) {
+    const label = dialog.querySelector('[data-trader-name]');
+    label.hidden = !split;
+    label.textContent = playerNames[Number(partner)];
+  }
+  buy.querySelector('.trade-status').textContent = '';
+  refreshTradingTerminal(partner);
+  if (split) {
+    buy.dataset.side = sell.dataset.side = partner ? 'right' : 'left';
+    buy.show();
+  } else {
+    pausedAt = performance.now();
+    buy.showModal();
+  }
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
+}
+function openWatchtowerTerminal(partner = false) {
+  const position = partner ? splitScreenPartner.avatar.position : ship.position;
+  if(!state.running || playerPanel(partner) || globalDialog() || !watchtower.nearTerminal(position))return;
   pausedAt=performance.now();
   state.laserActive=state.jetpackActive=false;
   activeKeys.clear();state.mouseMoveUntil=0;state.mouseSteer=state.mouseDepth=0;
   updateMovementInputs();state.depthVelocity=state.steerVelocity=0;
+  towerMenu.dataset.partner = String(partner);
+  towerMenu.showModal();
   updateTreasureUI();
-  audio.play('ui');towerMenu.showModal();
+  audio.play('ui');
   if(document.pointerLockElement===canvas)document.exitPointerLock();
 }
-document.querySelector('#watchtower-hint').addEventListener('click',openWatchtowerTerminal);
-function activateTowerLift() {
-  if(!state.running||inventory.open||pauseMenu.open||tradeMenu.open||archiveMenu.open||towerMenu.open)return;
-  const result=watchtower.lift.activate(ship.position);
+document.querySelector('#watchtower-hint').addEventListener('click', () => openWatchtowerTerminal());
+function activateTowerLift(partner = false) {
+  const position = partner ? splitScreenPartner.avatar.position : ship.position;
+  if(!state.running || playerPanel(partner) || globalDialog()) return;
+  const result=watchtower.lift.activate(position);
+  if (result === 'riding') partnerOnLift = partner;
+  if (result && partner) {
+    splitScreenPartner.stop();
+    partnerVitals.fallDistance = 0;
+    if (partnerOnLift) splitScreenPartner.followLift(watchtower.lift.carry);
+    partnerAudio?.play('door');
+    return;
+  }
   if(!result)return;
   state.laserActive=state.jetpackActive=false;state.fallDistance=0;
   activeKeys.clear();state.mouseMoveUntil=0;state.mouseSteer=state.mouseDepth=0;
@@ -5318,14 +7598,14 @@ function activateTowerLift() {
   if(result==='riding')state.flightHeight=ship.position.y-1-terrainHeight(ship.position.x,ship.position.z);
   audio.play('door');captureGameMouse();
 }
-document.querySelector('#watchtower-lift-hint').addEventListener('click',activateTowerLift);
+document.querySelector('#watchtower-lift-hint').addEventListener('click', () => activateTowerLift());
 document.querySelector('#treasure-scan').addEventListener('click',()=>{
   if(!towerMenu.open)return;
   if(spaceTreasure.startScan(state)==='started')audio.play('scan');
   updateTreasureUI();
 });
 document.querySelector('#watchtower-close').addEventListener('click',()=>{
-  if(state.treasureScanned&&!state.treasureOpened) {
+  if(towerMenu.dataset.partner !== 'true' && canRecoverLandingStrut(state)) {
     state.faceYaw=state.cameraOrbitYaw=Math.atan2(treasureLocation.x-ship.position.x,treasureLocation.z-ship.position.z);
     state.cameraPitch=0;
   }
@@ -5339,6 +7619,8 @@ towerMenu.addEventListener('close',()=>{
 
 function updateTreasureUI() {
   const english=document.documentElement.lang==='en';
+  const visitor = towerMenu.open && towerMenu.dataset.partner === 'true' ? partnerVitals : state;
+  const strutAvailable = canRecoverLandingStrut(state, visitor);
   const scanning=spaceTreasure.scanning(),progress=Math.floor(spaceTreasure.progress()*100);
   const scan=document.querySelector('#treasure-scan');
   scan.disabled=scanning;
@@ -5347,47 +7629,54 @@ function updateTreasureUI() {
   const bar=document.querySelector('#treasure-scan-progress');bar.hidden=!scanning;
   bar.setAttribute('aria-valuenow',String(progress));bar.firstElementChild.style.width=`${progress}%`;
   const status=scanning ? (english?`Scanning underground … ${progress} %`:`Untergrund wird gescannt … ${progress} %`)
-    : state.treasureOpened ? (english?'Chest recovered · Landing strut secured.':'Schatztruhe geborgen · Landestütze gesichert.')
+    : state.treasureOpened && !strutAvailable ? (english?'Chest recovered · Landing strut secured.':'Schatztruhe geborgen · Landestütze gesichert.')
     : state.treasureScanned ? (english?'Scan complete · Space treasure chest marked.':'Scan abgeschlossen · Space-Schatztruhe markiert.') : '';
   const statusElement=document.querySelector('#watchtower-status');
   if(statusElement.textContent!==status)statusElement.textContent=status;
   const close=document.querySelector('#watchtower-close');
-  const closeText=state.treasureScanned&&!state.treasureOpened ? (english?'Show dig site':'Fundstelle anzeigen') : (english?'Close':'Schließen');
+  const closeText=strutAvailable ? (english?'Show dig site':'Fundstelle anzeigen') : (english?'Close':'Schließen');
   if(close.textContent!==closeText)close.textContent=closeText;
-  const available=state.running&&!inventory.open&&!pauseMenu.open&&!tradeMenu.open&&!archiveMenu.open&&!towerMenu.open&&!aboardSpacecraft;
+  const available=state.running&&!playerPanel()&&!globalDialog()&&!aboardSpacecraft;
   const hint=document.querySelector('#treasure-hint');hint.hidden=!available||!spaceTreasure.near(ship.position,state);
   const hintText=!state.treasureExcavated ? 'F · Space-Schatztruhe ausgraben'
-    : spaceTreasure.excavating() ? 'Space-Schatztruhe wird ausgegraben …' : 'F · Space-Schatztruhe öffnen · Landestütze bergen';
+    : spaceTreasure.excavating() ? 'Space-Schatztruhe wird ausgegraben …'
+    : state.treasureOpened ? 'F · Landestütze bergen' : 'F · Space-Schatztruhe öffnen · Landestütze bergen';
   const englishHint=!state.treasureExcavated ? 'F · Excavate space treasure chest'
-    : spaceTreasure.excavating() ? 'Excavating space treasure chest …' : 'F · Open space treasure chest · Recover landing strut';
+    : spaceTreasure.excavating() ? 'Excavating space treasure chest …'
+    : state.treasureOpened ? 'F · Recover landing strut' : 'F · Open space treasure chest · Recover landing strut';
   const text=english?englishHint:hintText;if(hint.textContent!==text)hint.textContent=text;
   hint.disabled=!!state.treasureExcavated&&spaceTreasure.excavating();
   const marker=document.querySelector('#treasure-marker');
-  marker.hidden=!available||!state.treasureScanned||!!state.treasureOpened;
+  marker.hidden = !available || !canRecoverLandingStrut(state);
   if(!marker.hidden) {
-    const placement=positionWaypoint(spaceTreasure.markerPosition,camera,innerWidth,innerHeight);
+    const placement=positionWaypoint(spaceTreasure.markerPosition,camera,primaryViewWidth(),innerHeight);
     marker.classList.toggle('is-offscreen',placement.offscreen);
     marker.style.left=`${placement.x}px`;marker.style.top=`${placement.y}px`;
     marker.querySelector('.treasure-waypoint-arrow').style.transform=`rotate(${placement.angle}deg)`;
     document.querySelector('#treasure-distance').textContent=`${Math.round(Math.hypot(treasureLocation.x-ship.position.x,treasureLocation.z-ship.position.z))} m`;
   }
 }
-function interactWithTreasure() {
-  if(!state.running||inventory.open||pauseMenu.open||tradeMenu.open||archiveMenu.open||towerMenu.open)return;
-  const result=spaceTreasure.interact(state,ship.position);
+function interactWithTreasure(partner = false) {
+  if(!state.running || playerPanel(partner) || globalDialog()) return;
+  const position = partner ? splitScreenPartner.avatar.position : ship.position;
+  const items = partner ? partnerVitals : state;
+  const effectsAudio = partner ? partnerAudio : audio;
+  const result = spaceTreasure.interact(state, position, items);
   if(result==='excavated') {
-    audio.play('groundImpact');curseMessage.show('Space-Schatztruhe wird ausgegraben …');
+    effectsAudio.play('groundImpact');curseMessage.show('Space-Schatztruhe wird ausgegraben …');
   } else if(result==='opened') {
-    audio.play('buy');curseMessage.show('Landestütze geborgen · Für die Reparatur des Raumschiffs.');
+    effectsAudio.play('buy');curseMessage.show('Landestütze geborgen · Für die Reparatur des Raumschiffs.');
     updateInventoryResources();
   }
   updateTreasureUI();
 }
-document.querySelector('#treasure-hint').addEventListener('click',interactWithTreasure);
+document.querySelector('#treasure-hint').addEventListener('click', () => interactWithTreasure());
 
-function openArchiveTerminal() {
-  if (!state.running || inventory.open || pauseMenu.open || tradeMenu.open || archiveMenu.open || towerMenu.open || !abandonedBuilding.nearTerminal(ship.position)) return;
-  const activation = activateArchive(state);
+function openArchiveTerminal(partner = false) {
+  const position = partner ? splitScreenPartner.avatar.position : ship.position;
+  if (!state.running || playerPanel(partner) || globalDialog() || !abandonedBuilding.nearTerminal(position)) return;
+  const items = partner ? partnerVitals : state;
+  const activation = activateArchive(state, items);
   if (activation === 'funds') {
     audio.play('ui');
     curseMessage.show('Zur Aktivierung des Archivterminals brauchst du 50 Cors.');
@@ -5401,61 +7690,88 @@ function openArchiveTerminal() {
   activeKeys.clear(); updateMovementInputs();
   state.depthVelocity = state.steerVelocity = 0;
   audio.play('ui');
-  document.querySelector('#archive-close').textContent = state.archiveRead ? 'Schließen' : 'Eintrag gelesen · Treibstofftank bergen';
+  document.querySelector('#archive-close').textContent = items.spacecraftRepaired || items.fuelTank
+    ? 'Schließen' : 'Eintrag gelesen · Treibstofftank bergen';
+  archiveMenu.dataset.partner = String(partner);
   archiveMenu.showModal();
   if (document.pointerLockElement === canvas) document.exitPointerLock();
 }
 document.querySelector('#archive-close').addEventListener('click', () => {
-  if (state.running && archiveMenu.open && recoverFuelTank(state)) {
-    updateInventoryResources();
-    audio.play('buy');
-    curseMessage.show('Treibstofftank geborgen · Zusätzlich brauchst du die Landestütze aus der Schatztruhe und 30 Kristalle plus 20 blaue Kristalle.');
+  if (state.running && archiveMenu.open) {
+    const partner = archiveMenu.dataset.partner === 'true';
+    const items = partner ? partnerVitals : state;
+    const hadTank = items.fuelTank;
+    if (recoverFuelTank(state, items)) {
+      garage.setLocked(false);
+      syncPartnerVehicleProgress();
+      updateInventoryResources();
+      if (!hadTank && items.fuelTank) {
+        (partner ? partnerAudio : audio).play('buy');
+        curseMessage.show('Treibstofftank geborgen · Zusätzlich brauchst du die Landestütze aus der Schatztruhe, 20 Kupfer, 100 Salz und 30 Kristalle plus 20 blaue Kristalle.');
+      }
+    }
   }
   archiveMenu.close();
 });
 archiveMenu.addEventListener('close', () => {
   if (state.running) captureGameMouse();
 });
-terminalHint.addEventListener('click', openTradingTerminal);
-document.querySelector('#trade-sell-open').addEventListener('click', () => {
-  if (!tradeMenu.open || sellMenu.open) return;
-  document.querySelector('#sell-status').textContent = '';
-  refreshTradingTerminal();
-  sellMenu.showModal();
-});
-document.querySelector('#sell-close').addEventListener('click', () => sellMenu.close());
-document.querySelector('#trade-close').addEventListener('click', () => tradeMenu.close());
-tradeMenu.addEventListener('close', () => {
-  if (sellMenu.open) sellMenu.close();
-  if (pausedAt !== null) dayStartedAt += performance.now() - pausedAt;
-  pausedAt = null;
-  if (state.running) captureGameMouse();
+terminalHint.addEventListener('click', () => openTradingTerminal());
+tradingWindows.forEach(({ buy, sell, prefix }, index) => {
+  buy.querySelector('.trade-sell-open').addEventListener('click', () => {
+    if (!buy.open || sell.open) return;
+    sell.querySelector(`#${prefix}sell-status`).textContent = '';
+    refreshTradingTerminal(index === 1);
+    if (buy.dataset.side) {
+      buy.inert = true;
+      sell.show();
+    } else sell.showModal();
+  });
+  sell.querySelector(`#${prefix}sell-close`).addEventListener('click', () => sell.close());
+  buy.querySelector(`#${prefix}trade-close`).addEventListener('click', () => buy.close());
+  sell.addEventListener('close', () => {
+    if (sell.open) return;
+    buy.inert = false;
+    if (buy.open && !buy.dataset.side) buy.querySelector('.trade-sell-open').focus({ preventScroll: true });
+  });
+  buy.addEventListener('close', () => {
+    if (buy.open) return;
+    sell.close();
+    if (buy.dataset.side) {
+      delete buy.dataset.side;
+      delete sell.dataset.side;
+    } else if (pausedAt !== null) {
+      dayStartedAt += performance.now() - pausedAt;
+      pausedAt = null;
+    }
+    if (state.running) captureGameMouse();
+  });
 });
 
 
 function updateBenchMarkers() {
-  const available = state.running && !inventory.open && !pauseMenu.open && !(tradeMenu.open || archiveMenu.open || towerMenu.open);
+  const available = state.running && !playerPanel() && !globalDialog();
   const nearest = available && !seatedBench ? planetaryBase.nearestBench(ship.position) : null;
   planetaryBase.benches.forEach((bench, index) => {
     const marker = benchMarkers[index];
-    marker.hidden = bench !== nearest;
+    marker.hidden = bench !== nearest || bench === partnerSeatedBench;
     if (marker.hidden) return;
     benchProjection.copy(bench.marker).project(camera);
     marker.hidden = benchProjection.z < -1 || benchProjection.z > 1 || Math.abs(benchProjection.x) > 1 || Math.abs(benchProjection.y) > 1;
-    marker.style.left = `${(benchProjection.x + 1) * innerWidth / 2}px`;
+    marker.style.left = `${(benchProjection.x + 1) * primaryViewWidth() / 2}px`;
     marker.style.top = `${(1 - benchProjection.y) * innerHeight / 2}px`;
   });
   document.querySelector('#stand-hint').hidden = !available || !seatedBench;
 }
 function toggleBenchSeat() {
-  if (!state.running || inventory.open || pauseMenu.open || (tradeMenu.open || archiveMenu.open || towerMenu.open)) return;
+  if (!state.running || playerPanel() || globalDialog()) return;
   if (seatedBench) {
     ship.position.copy(seatedBench.stand);
     seatedBench = null;
     updateRunAnimation(0, 0, 1, 0);
   } else {
     const bench = planetaryBase.nearestBench(ship.position);
-    if (!bench || state.flightHeight > 0.2) return;
+    if (!bench || bench === partnerSeatedBench || state.flightHeight > 0.2) return;
     seatedBench = bench;
     ship.position.copy(bench.seat);
     state.faceYaw = bench.yaw;
@@ -5469,9 +7785,19 @@ function toggleBenchSeat() {
   ship.rotation.set(0, state.faceYaw, 0);
   updateMovementInputs();
 }
-function applySeatedPose() {
-  upperBody.position.y = -0.3;
-  for (const rig of limbRig) {
+function togglePartnerBenchSeat() {
+  const bench = partnerSeatedBench ?? planetaryBase.nearestBench(splitScreenPartner.avatar.position);
+  if (!bench || bench === seatedBench) return;
+  const position = partnerSeatedBench ? bench.stand : bench.seat;
+  partnerSeatedBench = partnerSeatedBench ? null : bench;
+  splitScreenPartner.reset(ship.position, state.faceYaw, [position.x, position.z, bench.yaw, 0]);
+  if (partnerSeatedBench) splitScreenPartner.followLift(point => point.copy(bench.seat));
+  partnerAudio?.play('seat');
+}
+
+function applySeatedPose(body = upperBody, limbs = limbRig) {
+  body.position.y = -0.3;
+  for (const rig of limbs) {
     const x = rig.side * 0.18;
     rig.hip.position.set(x, -0.29, 0.02);
     rig.thighRing.position.set(x, -0.29, 0.16);
@@ -5495,10 +7821,14 @@ function applySeatedPose() {
   }
 }
 
-function sleepUntilMorning() {
-  if (!state.running || !inventory.open || isSleeping) return;
-  const status = document.querySelector('#sleep-status');
-  if (state.flightHeight > 0.2) {
+function sleepUntilMorning({ dialog, elements, partner }) {
+  if (!state.running || !dialog.open || isSleeping) return;
+  if (playerGraves.holdsEquipment(Number(partner))) return;
+  const status = elements['sleep-status'];
+  const airborne = partner
+    ? splitScreenPartner.motionState.flightHeight > 0.2 || (partnerVehicles?.mode === 'spacecraft' && !partnerVehicles.spacecraft.isLanded())
+    : state.flightHeight > 0.2 || (aboardSpacecraft && !spacecraft.isLanded());
+  if (airborne) {
     status.textContent = 'Lande zuerst, um den Schlafsack zu benutzen.';
     return;
   }
@@ -5513,8 +7843,11 @@ function sleepUntilMorning() {
   state.laserActive = state.jetpackActive = false;
   state.depthVelocity = state.steerVelocity = 0;
   activeKeys.clear(); updateMovementInputs();
+  splitScreenPartner.stop();
   curseMessage.hide();
-  audio.silence(); audio.play('sleep');
+  audio.silence();
+  partnerAudio?.silence();
+  (partner ? partnerAudio : audio)?.play('sleep');
   isSleeping = true;
   sleepOverlay.hidden = false;
   sleepFade = sleepOverlay.animate([
@@ -5523,7 +7856,7 @@ function sleepUntilMorning() {
     { opacity: 1, offset: 6 / 7 },
     { opacity: 0, offset: 1 },
   ], { duration: 7000, fill: 'forwards', easing: 'linear' });
-  inventory.close();
+  for (const { dialog } of inventoryWindows) dialog.close();
   sleepTimer = setTimeout(() => {
     sleepTimer = null;
     // Prepare dawn while still black, before gently revealing the morning.
@@ -5531,7 +7864,7 @@ function sleepUntilMorning() {
     if (!state.curseLifted) sandworm.updateDawn(morningElapsed, dayDuration, ship.position, state.faceYaw);
     updateSunAndKeyLight();
     updateChestFlashlight();
-    renderer.render(scene, camera);
+    renderGameScene();
     sleepTimer = setTimeout(() => {
       sleepTimer = null;
       isSleeping = false;
@@ -5543,20 +7876,21 @@ function sleepUntilMorning() {
   }, 6000);
 }
 
-function activateWormHorn() {
-  if (!state.running || !inventory.open || state.wormHorns < 1 || state.curseLifted) return;
+function activateWormHorn({ dialog, elements, partner }) {
+  const items = partner ? partnerVitals : state;
+  if (!state.running || !dialog.open || items.wormHorns < 1 || state.curseLifted) return;
   if (!sandworm.isPresent()) {
-    document.querySelector('#sleep-status').textContent = 'Das Wurmhorn funktioniert nur, wenn der Sandwurm da ist.';
+    elements['sleep-status'].textContent = 'Das Wurmhorn funktioniert nur, wenn der Sandwurm da ist.';
     return;
   }
   audio.play('horn');
-  state.wormHorns -= 1;
+  items.wormHorns -= 1;
   state.curseLifted = true;
   sandworm.repel(true);
   curseMessage.show(freedomMessageText);
   curseMessage.remember();
   updateInventoryResources();
-  inventory.close();
+  dialog.close();
 }
 
-document.querySelector('#language-select').addEventListener('change', () => { updateInventoryResources(); if (tradeMenu.open) refreshTradingTerminal(); });
+document.querySelector('#language-select').addEventListener('change', updateInventoryResources);

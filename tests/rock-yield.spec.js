@@ -7,6 +7,7 @@ test('mining awards 1–5 stones by size and shows the same number of fragments'
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error' && /shader|WebGLProgram/i.test(message.text())) errors.push(message.text()); });
   await page.setViewportSize({ width: 800, height: 600 });
+  await page.addInitScript(() => { window.requestAnimationFrame = () => 1; });
   await page.route('**/src/main.js*', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: await response.text() + `
@@ -84,9 +85,9 @@ test('mining awards 1–5 stones by size and shows the same number of fragments'
     writeFileSync('/tmp/rospace-stone-fragments.png',Buffer.from(data.split(',')[1],'base64'));
   }
   await page.evaluate(() => window.miningTest.prepare(1.8, true));
-  expect(await page.evaluate(() => window.miningTest.hit(1))).toEqual({ stones: 15, crystals: 1, fragments: 30 });
+  expect(await page.evaluate(() => window.miningTest.hit(1))).toEqual({ stones: 15, crystals: 3, fragments: 30 });
   await page.keyboard.press('e');
   await expect(page.locator('#inventory')).toBeVisible();
-  await expect(page.locator('#inventory-total')).toHaveText('16 gesammelt');
+  await expect(page.locator('#inventory-total')).toHaveText('18 gesammelt');
   expect(errors).toEqual([]);
 });

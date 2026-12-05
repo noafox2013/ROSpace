@@ -16,6 +16,10 @@ test('adult proportions keep elbows, knees and boots connected through walking a
         state.depthVelocity = state.steerVelocity = 0;
         updateRunAnimation(0.04, 0, 1, 0);
         ship.updateMatrixWorld(true);
+        const thumbsForward=limbRig.every(rig=>{
+          const thumb=rig.glove.worldToLocal(rig.thumb.getWorldPosition(new THREE.Vector3()));
+          return thumb.z>Math.abs(thumb.x);
+        });
         const head = new THREE.Box3().setFromObject(helmet);
         const sole = new THREE.Box3().setFromObject(limbRig[0].bootSole);
         const fullHeight = head.max.y - sole.min.y;
@@ -59,7 +63,7 @@ test('adult proportions keep elbows, knees and boots connected through walking a
           }
         }
         const range = values => Math.max(...values) - Math.min(...values);
-        return {headFraction, shoulderToHead, legFraction, armToLeg:armLength/legLength, soleHeight, maxGap,
+        return {thumbsForward, headFraction, shoulderToHead, legFraction, armToLeg:armLength/legLength, soleHeight, maxGap,
           armSwing: range(hands), chestTurn: range(shouldersTurn), elbowFlex: range(elbowBend)};
       };
     ` });
@@ -68,6 +72,7 @@ test('adult proportions keep elbows, knees and boots connected through walking a
   await page.waitForFunction(() => typeof window.auditAstronaut === 'function');
   await page.locator('#start-button').click();
   const result = await page.evaluate(() => window.auditAstronaut());
+  expect(result.thumbsForward).toBe(true);
   expect(result.headFraction).toBeGreaterThan(0.15);
   expect(result.headFraction).toBeLessThan(0.24);
   expect(result.shoulderToHead).toBeGreaterThan(1.5);

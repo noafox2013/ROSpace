@@ -21,7 +21,8 @@ for (let frame = 0; frame < 120; frame++) {
   for (const field of ['travel', 'lift', 'roll']) assert.equal(Math.abs(step[field]), 0);
 }
 
-// A sprint has an airborne interval with neither foot on the ground.
+// Jogging has a brief airborne interval; sprinting has a longer one.
+let jogAirborne = 0;
 for (const sprint of [0, 1]) {
   let bothAirborne = 0, maximumLift = 0;
   for (let frame = 0; frame < 240; frame++) {
@@ -31,8 +32,10 @@ for (const sprint of [0, 1]) {
     if (left.swinging && right.swinging) bothAirborne++;
     maximumLift = Math.max(maximumLift, left.lift);
   }
-  assert.equal(bothAirborne > 0, sprint === 1);
-  assert.ok(maximumLift > (sprint ? 0.35 : 0.15));
+  assert.ok(bothAirborne > 0);
+  if (!sprint) jogAirborne = bothAirborne;
+  else assert.ok(bothAirborne > jogAirborne);
+  assert.ok(maximumLift > (sprint ? 0.35 : 0.2));
 }
 const powered = sampleAstronautFlight(4, 3, 1);
 const falling = sampleAstronautFlight(4, -5, 0);
@@ -46,4 +49,19 @@ for (const height of [0, 0.1, 1, 10]) {
     assert.ok(Object.values(sampleAstronautFlight(height, velocity, 0.5)).every(Number.isFinite));
   }
 }
-console.log('Walking and sprint contacts stay continuous; flight poses respond to thrust, falling and landing.');
+console.log('Jogging and sprint contacts stay continuous; flight poses respond to thrust, falling and landing.');
+
+// Very light stick input still keeps at least one foot planted.
+for (let frame = 0; frame < 240; frame++) {
+  const phase = frame / 240 * Math.PI * 2;
+  assert.ok(!sampleAstronautStep(phase, 0.2).swinging
+    || !sampleAstronautStep(phase + Math.PI, 0.2).swinging);
+}
+
+// The jogging heel rises behind the body, before the leg extends for landing.
+const stance = sampleAstronautStep(0, 1).stance;
+const swingAt = progress => sampleAstronautStep((stance + (1 - stance) * progress) * Math.PI * 2, 1);
+assert.ok(swingAt(0.35).lift > swingAt(0.65).lift);
+assert.ok(swingAt(0.25).travel < 0);
+assert.ok(swingAt(0.85).travel > 0);
+assert.ok(swingAt(0.99).lift < 0.002);

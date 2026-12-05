@@ -15,9 +15,12 @@ test('crashed ship requires the archive fuel tank, 30 crystals and 20 additional
   await page.route('**/src/main.js*', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: await response.text() + `
+      renderGameScene = () => {};
       renderer.setPixelRatio(0.5); renderer.shadowMap.enabled = false;
+      window.grantRepairCopper = () => { state.copper = 20; };
+      window.grantRepairSalt = () => { state.salt = 100; };
       window.repairTest = {
-        read() { return { activated:state.archiveActivated, cors:state.cors, tank:state.fuelTank, read:state.archiveRead, repaired:state.spacecraftRepaired,
+        read() { return { copper:state.copper, salt:state.salt, activated:state.archiveActivated, cors:state.cors, tank:state.fuelTank, read:state.archiveRead, repaired:state.spacecraftRepaired,
           crystals:state.crystals, blue:state.blueCrystals, aboard:aboardSpacecraft,
           damaged:spacecraft.isDamaged(), damageVisible:spacecraft.group.getObjectByName('spacecraft-crash-damage').visible }; },
         approach() { ship.position.copy(spacecraft.exit); state.flightHeight = 0; },
@@ -95,9 +98,16 @@ test('crashed ship requires the archive fuel tank, 30 crystals and 20 additional
   await page.keyboard.press('f');
   expect(await read()).toMatchObject({ tank: 1, repaired: 0, crystals: 49, blue: 20, aboard: false });
   await page.evaluate(() => window.repairTest.crystals(60));
+  await page.keyboard.press('f');
+  expect(await read()).toMatchObject({ repaired: 0, tank: 1, copper: 0, crystals: 60 });
+  await page.evaluate(() => window.grantRepairCopper());
+  await expect(page.locator('#spacecraft-hint')).toContainText('0/100 Salz');
+  await page.keyboard.press('f');
+  expect(await read()).toMatchObject({ repaired: 0, copper: 20, salt: 0, crystals: 60 });
+  await page.evaluate(() => window.grantRepairSalt());
   await expect(page.locator('#spacecraft-hint')).toContainText('F · Raumschiff reparieren');
   await page.keyboard.press('f');
-  expect(await read()).toMatchObject({ tank: 0, repaired: 1, crystals: 10, blue: 10, damaged: false, damageVisible: false, aboard: false });
+  expect(await read()).toMatchObject({ tank: 0, repaired: 1, copper: 0, salt: 0, crystals: 10, blue: 10, damaged: false, damageVisible: false, aboard: false });
   await page.evaluate(() => window.repairTest.archive());
   await page.keyboard.press('f');
   await page.locator('#archive-close').click();

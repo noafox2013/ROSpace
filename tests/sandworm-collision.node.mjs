@@ -403,6 +403,26 @@ test('the worm still emerges outside protected buildings', () => {
   assert(worm.object.position.y > 30);
 });
 
+test('near buildings each leap keeps its full smooth rise and falls only after the apex',()=>{
+  const buildings=[new THREE.Box3(new THREE.Vector3(-10,-0.5,-10),new THREE.Vector3(10,12,10)),
+    new THREE.Box3(new THREE.Vector3(100,-0.5,-40),new THREE.Vector3(120,30,-20))];
+  for(const x of [0,18,30,90]) {
+    const player=new THREE.Vector3(x,1,0),worm=createSandworm(()=>0,()=>{},buildings);
+    worm.reset(player,0);
+    let previous=-Infinity,maximum=-Infinity,apexTime=0;
+    for(let frame=1;frame<=360;frame++) {
+      worm.update(1/60,player,0,true);
+      const height=worm.object.position.y;
+      if(frame<=180)assert(height>=previous-0.001,`premature dive near building at x=${x}, frame=${frame}`);
+      else assert(height<=previous+0.001,`extra upward twitch at x=${x}, frame=${frame}`);
+      if(height>maximum){maximum=height;apexTime=frame/60;}
+      previous=height;
+    }
+    assert(maximum>39,`truncated leap at x=${x}: ${maximum}`);
+    assert(Math.abs(apexTime-3)<0.02);
+  }
+});
+
 test('delayed body segments keep following the route before emergence and after diving', () => {
   const worm = createSandworm(() => 0);
   const player = new THREE.Vector3(0, 1, 0);

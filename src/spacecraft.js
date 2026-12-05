@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surfaceFinish } from './surface-detail.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { baseLocation, baseLayout } from './base.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -7,25 +8,30 @@ import { createSpacecraftFlight } from './spacecraft-flight.js';
 import { createSpacecraftDamage } from './spacecraft-damage.js';
 
 export const spacecraftLocation = { x: baseLocation.x + 100, z: baseLocation.z - 3.8 * baseLayout.scale };
+const ladderZ = 2;
+const exitOffset = new THREE.Vector3(-3.9, 0, ladderZ);
+const crashPitch = 0.18, crashRoll = -0.24;
+const crashRotation = new THREE.Euler(crashPitch, 0, crashRoll, 'YXZ');
+export const spacecraftSpawnZ = spacecraftLocation.z + exitOffset.clone().applyEuler(crashRotation).z;
 
-export function createSpacecraft(scene, terrainHeight) {
+export function createSpacecraft(scene, terrainHeight, location = spacecraftLocation) {
   const group = new THREE.Group();
   group.name = 'Kestrel-09';
   let damaged = false;
-  const { x, z } = spacecraftLocation;
+  const { x, z } = location;
   let ground = terrainHeight(x, z);
   for (const dx of [-7, 0, 7]) for (const dz of [-7, 0, 7]) ground = Math.max(ground, terrainHeight(x + dx, z + dz));
   group.position.set(x, ground, z);
   scene.add(group);
   const hull = new THREE.MeshStandardMaterial({ color: 0xa5adb0, metalness: 0.38, roughness: 0.62 });
-  const armor = new THREE.MeshStandardMaterial({ color: 0xd8d3c3, metalness: 0.24, roughness: 0.67 });
+  const armor = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xd8d3c3, metalness: 0.24, roughness: 0.67 }), 'coated');
   const dark = new THREE.MeshStandardMaterial({ color: 0x19242b, metalness: 0.75, roughness: 0.4 });
-  const orange = new THREE.MeshStandardMaterial({ color: 0xc96730, metalness: 0.45, roughness: 0.62 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0x9bbfc5, metalness: 0, roughness: 0.13, clearcoat: 1, clearcoatRoughness: 0.07, transparent: true, opacity: 0.23, depthWrite: false, side: THREE.DoubleSide });
+  const orange = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xc96730, metalness: 0.45, roughness: 0.62 }), 'coated');
+  const glass = surfaceFinish(new THREE.MeshPhysicalMaterial({ color: 0x9bbfc5, metalness: 0, roughness: 0.13, clearcoat: 1, clearcoatRoughness: 0.07, transparent: true, opacity: 0.23, depthWrite: false, side: THREE.DoubleSide }), 'glass');
   const glow = new THREE.MeshStandardMaterial({ color: 0xc4dfdb, emissive: 0x79b5bf, emissiveIntensity: 0.55 });
   const titanium = new THREE.MeshStandardMaterial({ color: 0x6d7479, metalness: 0.9, roughness: 0.32 });
-  const rubber = new THREE.MeshStandardMaterial({ color: 0x24282a, metalness: 0.02, roughness: 0.94 });
-  const ceramic = new THREE.MeshStandardMaterial({ color: 0x484642, metalness: 0.12, roughness: 0.88 });
+  const rubber = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x24282a, metalness: 0.02, roughness: 0.94 }), 'rubber');
+  const ceramic = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x484642, metalness: 0.12, roughness: 0.88 }), 'mineral');
   // A soft sky-and-sand reflection gives metal a readable finish without painted highlights.
   const reflectionFaces = Array.from({ length: 6 }, (_, face) => {
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64;
@@ -191,11 +197,11 @@ export function createSpacecraft(scene, terrainHeight) {
   liningGeometry.setAttribute('position', new THREE.Float32BufferAttribute(liningPositions, 3));
   liningGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(liningUvs, 2));
   liningGeometry.computeVertexNormals();
-  const lining = new THREE.MeshStandardMaterial({ color: 0x202b30, roughness: 0.9, metalness: 0.08, side: THREE.DoubleSide });
+  const lining = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x202b30, roughness: 0.9, metalness: 0.08, side: THREE.DoubleSide }), 'polymer');
   mesh(liningGeometry, lining, 0, 0, 0);
   // Move the entire cabin together, including glazing, controls and pilot eye position.
   const cockpitPartsStart = group.children.length;
-  const cabinFinish = new THREE.MeshStandardMaterial({ color: 0x343f43, roughness: 0.78, metalness: 0.15, envMap: reflection, envMapIntensity: 0.3 });
+  const cabinFinish = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x343f43, roughness: 0.78, metalness: 0.15, envMap: reflection, envMapIntensity: 0.3 }), 'polymer');
   const floorShape = new THREE.Shape();
   floorShape.absellipse(0, 0, 1.72, 2.13, 0, Math.PI * 2, false, 0);
   const cabinFloor = mesh(new THREE.ExtrudeGeometry(floorShape, {
@@ -234,7 +240,7 @@ export function createSpacecraft(scene, terrainHeight) {
   const seatPartsStart = group.children.length;
   box(1.2, 1.05, 0.25, 0, 4.9, 0.5, dark);
   box(1.1, 0.2, 1, 0, 4.55, 1.05, dark);
-  const leather = new THREE.MeshStandardMaterial({ color: 0x454b48, roughness: 0.96 });
+  const leather = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x454b48, roughness: 0.96 }), 'fabric');
   box(0.95, 0.15, 0.8, 0, 4.73, 1.05, leather);
   box(0.97, 0.88, 0.12, 0, 4.98, 0.66, leather);
   box(0.65, 0.32, 0.21, 0, 5.3, 0.62, rubber);
@@ -306,7 +312,7 @@ export function createSpacecraft(scene, terrainHeight) {
   function updateCanopy(delta) {
     const step = Math.max(0, delta) / canopyDuration;
     canopyClosure += THREE.MathUtils.clamp(canopyTarget - canopyClosure, -step, step);
-    const eased = THREE.MathUtils.smoothstep(canopyClosure, 0, 1);
+    const eased = THREE.MathUtils.smootherstep(canopyClosure, 0, 1);
     canopy.rotation.x = -1.1 * (1 - eased);
   }
   function setBoarded(boarded, immediate = false) {
@@ -403,7 +409,7 @@ export function createSpacecraft(scene, terrainHeight) {
   stencil('ACCESS  01', 0.95, 0.2, [-2.724, 3.64, -0.8], -Math.PI / 2, '#364147');
   box(0.15, 0.1, 1.6, -2.65, 4.05, -0.8, glow);
   // Vertical cockpit access ladder, with rungs facing the approach from port.
-  const ladderX = -2.95, ladderZ = 2;
+  const ladderX = -2.95;
   const ladderBottom = terrainHeight(x + ladderX, z + ladderZ) - ground + 0.08;
   for (const railZ of [ladderZ - 0.4, ladderZ + 0.4]) {
     rod([ladderX, ladderBottom, railZ], [ladderX, 4.65, railZ], 0.045, titanium);
@@ -482,7 +488,6 @@ export function createSpacecraft(scene, terrainHeight) {
   group.add(crashDamage.group);
   const cockpitOffset = new THREE.Vector3(0, 5.75 - cockpitDrop - seatDrop, 1.8);
   const cockpit = cockpitOffset.clone().add(group.position);
-  const exitOffset = new THREE.Vector3(-3.9, 0, ladderZ);
   const exit = exitOffset.clone().add(group.position); exit.y = terrainHeight(exit.x, exit.z) + 1;
   const groundProbe = new THREE.Vector3();
   const flightRotation = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -510,7 +515,7 @@ export function createSpacecraft(scene, terrainHeight) {
   const resolveGroundContact = createSpacecraftCollision({ x: 0, z: 0 }, 0, localTerrainHeight);
   function syncFlightTransform() {
     const currentX = x + flight.state.offsetX, currentZ = z + flight.state.offsetZ;
-    group.rotation.set(damaged ? 0.18 : -flight.state.pitch, flight.state.yaw, damaged ? -0.24 : flight.state.roll, 'YXZ');
+    group.rotation.set(damaged ? crashPitch : -flight.state.pitch, flight.state.yaw, damaged ? crashRoll : flight.state.roll, 'YXZ');
     inverseRotation.copy(group.quaternion).invert();
     group.position.set(currentX, flight.state.height - (damaged ? 1.8 : 0), currentZ);
     cockpit.copy(cockpitOffset).applyQuaternion(group.quaternion).add(group.position);
@@ -533,15 +538,15 @@ export function createSpacecraft(scene, terrainHeight) {
     const target = phase === 'hover' || phase === 'flying' || (phase === 'lifting' && altitude > 0.35) ? 1 : 0;
     const step = Math.max(0, Math.min(delta, 0.1)) / 1.25;
     gearRetraction += THREE.MathUtils.clamp(target - gearRetraction, -step, step);
-    const eased = THREE.MathUtils.smoothstep(gearRetraction, 0, 1);
+    const eased = THREE.MathUtils.smootherstep(gearRetraction, 0, 1);
     for (const { pivot, attachX, foldDirection } of landingGears) {
       pivot.rotation.x = foldDirection * eased * Math.PI / 2;
       pivot.position.x = attachX * (1 - eased * 0.5);
       pivot.visible = gearRetraction < 1;
     }
   }
-  function resetFlight() {
-    flight.reset();
+  function resetFlight(parked) {
+    flight.reset(parked);
     weaponFlashTime = 0;
     for (const flash of weaponFlashes) flash.visible = false;
     gearRetraction = 0;
@@ -566,5 +571,5 @@ export function createSpacecraft(scene, terrainHeight) {
     player.copy(localPlayer);
     return Math.abs(player.y - previousY) < 0.000001 ? height : Math.max(0, player.y - 1 - terrainHeight(player.x, player.z));
   }
-  return { group, cockpit, exit, canopy, setDamaged, isDamaged: () => damaged, weaponMuzzles, flashWeapons, flight: flight.state, isLanded: flight.isLanded, resetFlight, steer, isCanopyOpen: () => canopyClosure === 0, isCanopyClosed: () => canopyClosure === 1, update, setBoarded, resolve, nearEntrance: player => flight.isLanded() && Math.hypot(player.x - exit.x, player.z - exit.z) < 2 && Math.abs(player.y - exit.y) < 2 };
+  return { group, cockpit, exit, canopy, setDamaged, isDamaged: () => damaged, weaponMuzzles, flashWeapons, flight: flight.state, isLanded: flight.isLanded, resetFlight, parkedPosition: () => [flight.state.offsetX, flight.state.offsetZ, flight.state.yaw], steer, isCanopyOpen: () => canopyClosure === 0, isCanopyClosed: () => canopyClosure === 1, update, setBoarded, resolve, nearEntrance: player => flight.isLanded() && Math.hypot(player.x - exit.x, player.z - exit.z) < 2 && Math.abs(player.y - exit.y) < 2 };
 }

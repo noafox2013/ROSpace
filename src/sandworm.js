@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { surfaceFinish } from './surface-detail.js';
 
 // Local +Z points out of the mouth; each segment follows the leap trajectory.
-export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = []) {
+export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [], canEmerge = () => true) {
   const worm = new THREE.Group();
   worm.name = 'sandworm';
   worm.visible = false;
+  let habitatSuspended = false;
   let active = false;
   // Repeatable pores, wrinkles and mottling without external image downloads.
   const textureSize = 256;
@@ -31,20 +33,20 @@ export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [
   hideTexture.minFilter = THREE.LinearMipmapLinearFilter;
   hideTexture.generateMipmaps = true;
   hideTexture.needsUpdate = true;
-  const skin = new THREE.MeshStandardMaterial({
+  const skin = surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x92765a, roughness: 0.94, map: hideTexture, bumpMap: hideTexture, bumpScale: 0.19,
-  });
-  const armor = new THREE.MeshStandardMaterial({
+  }), 'native');
+  const armor = surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x80694e, roughness: 0.87, map: hideTexture, bumpMap: hideTexture, bumpScale: 0.12,
-  });
-  const creases = new THREE.MeshStandardMaterial({ color: 0x342116, roughness: 1 });
-  const horn = new THREE.MeshStandardMaterial({ color: 0x493024, roughness: 0.84 });
-  const gums = new THREE.MeshStandardMaterial({ color: 0x43201b, roughness: 0.91 });
-  const teeth = new THREE.MeshStandardMaterial({ color: 0xd8bd88, roughness: 0.73 });
-  const throat = new THREE.MeshStandardMaterial({ color: 0x090504, roughness: 1 });
-  const eyeMaterial = new THREE.MeshStandardMaterial({
+  }), 'native');
+  const creases = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x342116, roughness: 1 }), 'organic');
+  const horn = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x493024, roughness: 0.84 }), 'organic');
+  const gums = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x43201b, roughness: 0.91 }), 'organic');
+  const teeth = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xd8bd88, roughness: 0.73 }), 'organic');
+  const throat = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x090504, roughness: 1 }), 'organic');
+  const eyeMaterial = surfaceFinish(new THREE.MeshStandardMaterial({
     color: 0x302516, roughness: 0.18,
-  });
+  }), 'glass');
   const dummy = new THREE.Object3D();
   const up = new THREE.Vector3(0, 1, 0);
   const direction = new THREE.Vector3();
@@ -184,7 +186,7 @@ export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [
   }
 
   function hitLaser(object, mode = 'shots') {
-    if (!active || object !== weakPoint || !weakPoint.visible || repelled) return false;
+    if (!worm.visible || object !== weakPoint || !weakPoint.visible || repelled) return false;
     // A sustained beam counts one hit per pulse; individual projectiles count once each.
     if (mode === 'beam' && time - lastWeakPointHit < 0.6) return false;
     lastWeakPointHit = time;
@@ -507,6 +509,7 @@ export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [
   const leapDuration = 6;
   const cycleDuration = leapDuration + (segmentCount + 1) * segmentDelay + 0.7;
   const launch = new THREE.Vector3();
+  const launchAnchor = new THREE.Vector3();
   const landing = new THREE.Vector3();
   const point = new THREE.Vector3();
   const tangent = new THREE.Vector3();
@@ -514,23 +517,96 @@ export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [
   const previousPlayer = new THREE.Vector3();
   const velocity = new THREE.Vector3();
   const measuredVelocity = new THREE.Vector3();
+  let huntedPrey = null, selectPreyPending = true;
+  const preyVelocity = new THREE.Vector3();
+  const preyMouthOffset = new THREE.Vector3();
+  const preyMouthInverse = new THREE.Quaternion();
 
   // Aim for the descending ground crossing, when the mouth can reach the explorer.
   const strikeProgress = (1 + Math.sqrt(1 - 25 / 64)) / 2;
   const strikeTime = leapDuration * strikeProgress;
 
-  function aimLanding(player, yaw, remainingTime) {
-    const dx = player.x + velocity.x * remainingTime - launch.x;
-    const dz = player.z + velocity.z * remainingTime - launch.z;
+  function clearLeapCorridor(offsetX,offsetZ) {
+    const margin=size*6+24;
+    for(const bounds of buildings) {
+      let entry=0,exit=1;
+      for(const [axis,offset] of [['x',offsetX],['z',offsetZ]]) {
+        const start=launch[axis]+offset,travel=landing[axis]-launch[axis];
+        const minimum=bounds.min[axis]-margin,maximum=bounds.max[axis]+margin;
+        if(Math.abs(travel)<0.00001) {
+          if(start<minimum||start>maximum){entry=2;break;}
+        } else {
+          const a=(minimum-start)/travel,b=(maximum-start)/travel;
+          entry=Math.max(entry,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));
+        }
+      }
+      if(entry<=exit)return false;
+    }
+    return true;
+  }
+
+  function routeAroundBuildings() {
+    if(clearLeapCorridor(0,0))return;
+    // Choose a nearby clear parallel route while the entire worm is underground.
+    // Never reshape the rising arc into a forced dive beside a foundation.
+    const margin=size*6+24.5,xOffsets=[0],zOffsets=[0];
+    for(const bounds of buildings) {
+      for(const [axis,offsets] of [['x',xOffsets],['z',zOffsets]]) {
+        offsets.push(bounds.min[axis]-margin-Math.max(launch[axis],landing[axis]),
+          bounds.max[axis]+margin-Math.min(launch[axis],landing[axis]));
+      }
+    }
+    let bestX=0,bestZ=0,bestDistance=Infinity;
+    for(const x of xOffsets)for(const z of zOffsets) {
+      const distance=x*x+z*z;
+      if(distance>=bestDistance||!clearLeapCorridor(x,z))continue;
+      bestX=x;bestZ=z;bestDistance=distance;
+    }
+    launch.x+=bestX;launch.z+=bestZ;landing.x+=bestX;landing.z+=bestZ;
+  }
+
+  function aimLanding(player, yaw, remainingTime, targetVelocity = velocity) {
+    launch.copy(launchAnchor);
+    const dx = player.x + targetVelocity.x * remainingTime - launch.x;
+    const dz = player.z + targetVelocity.z * remainingTime - launch.z;
     const distance = Math.hypot(dx, dz);
     direction.set(distance > 0.01 ? dx / distance : Math.sin(yaw), 0,
       distance > 0.01 ? dz / distance : Math.cos(yaw));
     landing.copy(launch).addScaledVector(direction, Math.min(260, distance / strikeProgress));
+    routeAroundBuildings();
   }
 
-  function planLeap(player, yaw) {
-    launch.copy(worm.position);
-    aimLanding(player, yaw, strikeTime);
+  function planLeap(player, yaw, targetVelocity = velocity) {
+    launchAnchor.copy(worm.position);
+    aimLanding(player, yaw, strikeTime, targetVelocity);
+  }
+
+  function selectPrey(player, sheltered, preyTargets) {
+    huntedPrey = null;
+    let closest = sheltered ? 260 : Math.hypot(player.x - worm.position.x, player.z - worm.position.z) * 0.9;
+    for (const prey of preyTargets) {
+      if (!prey.alive || !canEmerge(prey.position) || Math.hypot(prey.position.x - player.x, prey.position.z - player.z) > 220) continue;
+      const safeAtBuilding = buildings.some(bounds => Math.hypot(
+        Math.max(bounds.min.x - prey.position.x, 0, prey.position.x - bounds.max.x),
+        Math.max(bounds.min.z - prey.position.z, 0, prey.position.z - bounds.max.z)) < size * 6 + 24);
+      if (safeAtBuilding) continue;
+      const distance = Math.hypot(prey.position.x - worm.position.x, prey.position.z - worm.position.z);
+      if (distance < closest) { huntedPrey = prey; closest = distance; }
+    }
+    selectPreyPending = false;
+  }
+
+  function canSwallow(position, radius = 0.7) {
+    if (!worm.visible || repelled || !canEmerge(position)) return false;
+    preyMouthInverse.copy(head.quaternion).invert();
+    preyMouthOffset.copy(position).sub(worm.position).applyQuaternion(preyMouthInverse).divideScalar(size);
+    const reach = THREE.MathUtils.clamp(radius, 0.1, 2) / size;
+    return Math.hypot(preyMouthOffset.x, preyMouthOffset.y) < 2.45 + reach
+      && preyMouthOffset.z > -1.9 - reach && preyMouthOffset.z < 1.2 + reach;
+  }
+
+  function getMouthPosition(target) {
+    return target.set(0, 0, -size * 0.8).applyQuaternion(head.quaternion).add(worm.position);
   }
 
   function sampleLeap(seconds, target) {
@@ -644,7 +720,8 @@ export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [
 
   function reset(player, yaw = Math.PI, startActive = true) {
     active = startActive;
-    worm.visible = active;
+    habitatSuspended = !canEmerge(player);
+    worm.visible = active && !habitatSuspended;
     time = 0;
     cycleTime = 0;
     repelled = false;
@@ -663,21 +740,43 @@ export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [
     dustOpacity.fill(0);
     dustGeometry.attributes.opacity.needsUpdate = true;
     velocity.set(0, 0, 0);
+    huntedPrey = null; selectPreyPending = true;
     previousPlayer.copy(player);
     worm.position.set(player.x + Math.sin(yaw) * 50 - Math.cos(yaw) * 10, 0,
       player.z + Math.cos(yaw) * 50 + Math.sin(yaw) * 10);
     worm.rotation.y = 0;
     planLeap(player, yaw);
     pose();
+    worm.visible &&= canEmerge(worm.position);
   }
 
-  function update(delta, player, yaw, sheltered = false) {
+  function update(delta, player, yaw, sheltered = false, preyTargets = [], detectContact = true) {
     if (!active) return null;
+    if (!canEmerge(player)) {
+      habitatSuspended = true;
+      worm.visible = false;
+      quakeStrength = 0;
+      return null;
+    }
+    if (habitatSuspended || Math.hypot(player.x - previousPlayer.x, player.z - previousPlayer.z) > 260) {
+      habitatSuspended = false;
+      cycleTime = 0;
+      velocity.set(0, 0, 0);
+      previousPlayer.copy(player);
+      huntedPrey = null;
+      selectPreyPending = true;
+      for (const particle of dustParticles) particle.life = 0;
+      for (const grain of grains) grain.life = 0;
+      worm.position.set(player.x + Math.sin(yaw) * 50 - Math.cos(yaw) * 10, 0,
+        player.z + Math.cos(yaw) * 50 + Math.sin(yaw) * 10);
+      planLeap(player, yaw);
+    }
     quakeStrength *= Math.exp(-delta * 1.7);
     time += delta;
     if (repelled) {
       retreatTime += delta;
       pose();
+      worm.visible = canEmerge(worm.position) && retreatTime < 3.2;
       updateDust(delta);
       if (retreatTime >= 3.2) {
         for (const mesh of laserTargets) mesh.visible = false;
@@ -692,19 +791,34 @@ export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [
       velocity.lerp(measuredVelocity, 1 - Math.exp(-8 * delta));
     }
     previousPlayer.copy(player);
+    if (selectPreyPending) selectPrey(player, sheltered, preyTargets);
     cycleTime += delta;
     while (cycleTime >= cycleDuration) {
       cycleTime -= cycleDuration;
       // The whole body is buried before the next pursuit leap begins.
       worm.position.copy(landing);
-      planLeap(player, yaw);
+      selectPrey(player, sheltered, preyTargets);
+      if (huntedPrey) {
+        preyVelocity.copy(huntedPrey.velocity).clampLength(0, 8);
+        planLeap(huntedPrey.position, huntedPrey.yaw, preyVelocity);
+      } else planLeap(player, yaw);
     }
     // Refine the prediction while still underground, then commit to the leap.
-    if (cycleTime < 0.35) aimLanding(player, yaw, Math.max(0, strikeTime - cycleTime));
+    if (cycleTime < 0.35) {
+      if (huntedPrey) {
+        preyVelocity.copy(huntedPrey.velocity).clampLength(0, 8);
+        aimLanding(huntedPrey.position, huntedPrey.yaw, Math.max(0, strikeTime - cycleTime), preyVelocity);
+      } else aimLanding(player, yaw, Math.max(0, strikeTime - cycleTime));
+    }
     pose();
+    worm.visible = canEmerge(worm.position);
     updateDust(delta);
+    return detectContact ? contactWithExplorer(player, sheltered) : null;
+  }
+
+  function contactWithExplorer(player, sheltered = false) {
     // Keep the worm moving outside without biting or pushing sheltered players.
-    if (sheltered) return null;
+    if (!worm.visible || repelled || sheltered || !canEmerge(player)) return null;
     // Test the mouth before resolving body contact so a bite always takes priority.
     const localPlayer = new THREE.Vector3().copy(player).sub(worm.position)
       .applyQuaternion(head.quaternion.clone().invert()).divideScalar(size);
@@ -771,18 +885,19 @@ export function createSandworm(terrainHeight, onDefeat = () => {}, buildings = [
   }
 
   function getGroundShake(player) {
-    if (!active) return 0;
+    if (!worm.visible || !canEmerge(player)) return 0;
     const distance = Math.hypot(player.x - quakeOrigin.x, player.z - quakeOrigin.z);
     return quakeStrength * (1 - THREE.MathUtils.smoothstep(distance, 8, 150));
   }
 
   return { object: worm, reset, update, awaken, hitLaser, repel, setDustLighting, getGroundShake, updateDawn, restoreWeakPointProgress,
-    isPresent: () => active && !repelled,
+    canSwallow, getMouthPosition, contactWithExplorer,
+    isPresent: () => worm.visible && !repelled,
     getSoundPhase: () => {
-      if (!active || (repelled && retreatTime >= 3.2)) return 'buried';
+      if (!worm.visible || (repelled && retreatTime >= 3.2)) return 'buried';
       if (repelled || cycleTime >= strikeTime) return 'diving';
       return cycleTime >= leapDuration - strikeTime ? 'emerging' : 'buried';
     },
     getWeakPointProgress: () => ({ stage: weakPointStage, hits: weakPointHits }), isRepelled: () => repelled,
-    getLaserTargets: () => active ? laserTargets.filter(mesh => mesh.visible) : [] };
+    getLaserTargets: () => worm.visible ? laserTargets.filter(mesh => mesh.visible) : [] };
 }

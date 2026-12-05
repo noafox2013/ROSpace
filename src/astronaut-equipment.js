@@ -1,40 +1,24 @@
 import * as THREE from 'three';
+import { surfaceFinish } from './surface-detail.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createClothCapsule, addFabricSeam } from './suit-fabric.js';
 
-export function createEquipmentMaterials(renderer) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
-  const context = canvas.getContext('2d');
-  const pixels = context.createImageData(256, 256);
-  for (let y = 0; y < 256; y++) {
-    for (let x = 0; x < 256; x++) {
-      const grain = Math.sin(x * 17.3 + y * 31.7) * Math.sin(x * 3.1 - y * 11.7);
-      const scratch = Math.pow(Math.max(0, Math.sin(x * 0.47 + Math.sin(y * 0.025))), 22);
-      const value = 174 + grain * 22 - scratch * 26;
-      pixels.data.set([value, value, value, 255], (y * 256 + x) * 4);
-    }
-  }
-  context.putImageData(pixels, 0, 0);
-  const relief = new THREE.CanvasTexture(canvas);
-  relief.wrapS = relief.wrapT = THREE.RepeatWrapping;
-  relief.repeat.set(3, 3);
-  relief.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-  const finish = (color, roughness, metalness, bumpScale = 0.00025) =>
-    new THREE.MeshStandardMaterial({ color, roughness, metalness, bumpMap: relief, bumpScale });
+export function createEquipmentMaterials() {
+  const finish = (kind, color, roughness, metalness = 0) =>
+    surfaceFinish(new THREE.MeshStandardMaterial({ color, roughness, metalness }), kind);
   return {
-    shell: finish(0xd6d3c7, 0.69, 0.18),
-    metal: finish(0x939c9f, 0.42, 0.8),
-    darkMetal: finish(0x39434a, 0.5, 0.73),
-    rubber: finish(0x303431, 0.96, 0, 0.0006),
-    sole: finish(0x181d1c, 0.98, 0, 0.0008),
-    welt: finish(0x686961, 0.96, 0),
-    webbing: finish(0x555a50, 1, 0, 0.0007),
-    accent: finish(0xb96a38, 0.76, 0.15),
-    brass: finish(0x9a8860, 0.42, 0.78),
-    heatShield: finish(0x504e48, 0.62, 0.82),
-    glass: new THREE.MeshPhysicalMaterial({ color: 0x172e33, roughness: 0.2,
-      metalness: 0.12, clearcoat: 0.75, clearcoatRoughness: 0.18 }),
+    shell: finish('coated', 0xd6d3c7, 0.69, 0.18),
+    metal: finish('metal', 0x939c9f, 0.42, 0.8),
+    darkMetal: finish('metal', 0x39434a, 0.5, 0.73),
+    rubber: finish('rubber', 0x303431, 0.96),
+    sole: finish('rubber', 0x181d1c, 0.98),
+    welt: finish('polymer', 0x686961, 0.96),
+    webbing: finish('fabric', 0x555a50, 1),
+    accent: finish('coated', 0xb96a38, 0.76, 0.15),
+    brass: finish('metal', 0x9a8860, 0.42, 0.78),
+    heatShield: finish('metal', 0x504e48, 0.62, 0.82),
+    glass: surfaceFinish(new THREE.MeshPhysicalMaterial({ color: 0x172e33, roughness: 0.2,
+      metalness: 0.12, clearcoat: 0.75, clearcoatRoughness: 0.18 }), 'glass'),
     green: new THREE.MeshStandardMaterial({ color: 0x8dac83, emissive: 0x3c6849, emissiveIntensity: 0.3, roughness: 0.45 }),
     amber: new THREE.MeshStandardMaterial({ color: 0xc79b54, emissive: 0x72421c, emissiveIntensity: 0.2, roughness: 0.45 }),
   };
@@ -264,8 +248,9 @@ export function createChestConsole(equipment) {
 export function createLifeSupportPack(equipment) {
   const root = new THREE.Group();
   root.name = 'life-support-jetpack';
-  box(root, 0.568, 0.812, 0.281, equipment.rubber, 0, 0, 0.005, 0.04);
-  box(root, 0.55, 0.8, 0.28, equipment.shell, 0, 0, 0, 0.038);
+  box(root, 0.51, 0.735, 0.251, equipment.rubber, 0, 0, 0.027, 0.046);
+  box(root, 0.476, 0.71, 0.267, equipment.shell, 0, 0, -0.009, 0.052);
+  box(root, 0.414, 0.095, 0.19, equipment.darkMetal, 0, -0.295, -0.046, 0.023);
   box(root, 0.32, 0.43, 0.019, equipment.darkMetal, 0, 0.075, -0.15, 0.014);
   box(root, 0.294, 0.4, 0.018, equipment.shell, 0, 0.075, -0.164, 0.011);
   box(root, 0.244, 0.16, 0.012, equipment.darkMetal, 0, -0.045, -0.178, 0.007);
@@ -277,23 +262,26 @@ export function createLifeSupportPack(equipment) {
   label(root, 0.24, 0.033, ['PROPULSION / KEEP CLEAR'], '#e5dfcc', 0, -0.302, -0.155, true);
   fasteners(root, [[-0.13, -0.106, -0.177], [-0.13, 0.255, -0.177],
     [0.13, -0.106, -0.177], [0.13, 0.255, -0.177]], equipment.metal, -1);
-  tube(root, [[-0.105, 0.375, 0], [-0.105, 0.446, -0.02],
-    [0.105, 0.446, -0.02], [0.105, 0.375, 0]], 0.012, equipment.darkMetal);
+  tube(root, [[-0.087, 0.34, 0], [-0.087, 0.399, -0.02],
+    [0.087, 0.399, -0.02], [0.087, 0.34, 0]], 0.012, equipment.darkMetal);
+  box(root, 0.081, 0.072, 0.045, equipment.darkMetal, -0.173, 0.30, -0.137, 0.011);
+  tube(root, [[-0.173, 0.322, -0.149], [-0.178, 0.405, -0.153],
+    [-0.193, 0.54, -0.16]], 0.007, equipment.rubber);
 
   const nozzles = [];
   for (const side of [-1, 1]) {
-    const x = side * 0.223;
-    mesh(root, new THREE.CapsuleGeometry(0.073, 0.49, 10, 24), equipment.metal, x, 0.015, -0.192);
-    mesh(root, new THREE.CylinderGeometry(0.074, 0.074, 0.032, 24), equipment.accent, x, 0.163, -0.192);
+    const x = side * 0.208;
+    mesh(root, new THREE.CapsuleGeometry(0.064, 0.44, 10, 24), equipment.metal, x, 0.015, -0.192);
+    mesh(root, new THREE.CylinderGeometry(0.065, 0.065, 0.028, 24), equipment.accent, x, 0.163, -0.192);
     for (const y of [-0.17, 0.22]) {
-      const strap = mesh(root, new THREE.TorusGeometry(0.075, 0.01, 6, 24), equipment.webbing, x, y, -0.192);
+      const strap = mesh(root, new THREE.TorusGeometry(0.066, 0.008, 6, 24), equipment.webbing, x, y, -0.192);
       strap.rotation.x = Math.PI / 2;
       box(root, 0.032, 0.033, 0.018, equipment.darkMetal, x, y, -0.27, 0.004);
     }
-    mesh(root, new THREE.CylinderGeometry(0.022, 0.025, 0.055, 20), equipment.brass, x, 0.35, -0.192);
-    const valve = mesh(root, new THREE.TorusGeometry(0.027, 0.004, 6, 20), equipment.accent, x, 0.378, -0.192);
+    mesh(root, new THREE.CylinderGeometry(0.018, 0.023, 0.055, 20), equipment.brass, x, 0.316, -0.192);
+    const valve = mesh(root, new THREE.TorusGeometry(0.023, 0.004, 6, 20), equipment.accent, x, 0.345, -0.192);
     valve.rotation.x = Math.PI / 2;
-    tube(root, [[x, 0.35, -0.192], [side * 0.13, 0.345, -0.205],
+    tube(root, [[x, 0.324, -0.192], [side * 0.13, 0.338, -0.205],
       [side * 0.1, 0.27, -0.21]], 0.009, equipment.rubber);
     tube(root, [[x, -0.286, -0.192], [side * 0.27, -0.33, -0.17],
       [side * 0.35, -0.27, -0.12]], 0.01, equipment.darkMetal);
@@ -308,6 +296,9 @@ export function createLifeSupportPack(equipment) {
     const bellMount = new THREE.Group();
     bellMount.position.z = -0.1;
     nozzle.add(bellMount);
+    const chamber = mesh(nozzle, new THREE.CylinderGeometry(0.038, 0.041, 0.082, 28),
+      equipment.darkMetal, 0, 0, 0.047);
+    chamber.rotation.x = Math.PI / 2;
     const bell = new THREE.LatheGeometry([
       new THREE.Vector2(0.066, 0), new THREE.Vector2(0.062, 0.006),
       new THREE.Vector2(0.042, 0.07), new THREE.Vector2(0.022, 0.12),
@@ -323,6 +314,11 @@ export function createLifeSupportPack(equipment) {
       ring.name = 'nozzle-cooling-rib';
     }
     nozzles.push(nozzle);
+    tube(root, [[side * 0.17, 0.27, 0.12], [side * 0.19, 0.30, 0.31],
+      [side * 0.228, 0.23, 0.57], [side * 0.245, -0.10, 0.61],
+      [side * 0.218, -0.252, 0.44], [side * 0.216, -0.265, 0.11]], 0.014, equipment.webbing);
+    box(root, 0.038, 0.068, 0.015, equipment.darkMetal,
+      side * 0.243, -0.063, 0.615, 0.004).rotation.z = side * 0.07;
     tube(root, [[side * 0.23, 0.3, 0.05], [side * 0.3, 0.4, 0.13],
       [side * 0.35, 0.13, 0.04], [side * 0.277, 0.03, -0.02]], 0.013, equipment.rubber);
     mesh(root, new THREE.CylinderGeometry(0.021, 0.021, 0.026, 6), equipment.brass,
@@ -332,4 +328,91 @@ export function createLifeSupportPack(equipment) {
     }
   }
   return { root, nozzles };
+}
+
+export function createAstronautHelmet(equipment, shellMaterial, visorMaterial) {
+  const root = new THREE.Group();
+  root.name = 'eva-helmet';
+  const segments = 64;
+  const point = new THREE.Vector3();
+  const rimAngles = angle => 1.07 + Math.cos(angle * 2) * 0.12 + Math.sin(angle) * 0.045;
+  function surface(angle, latitude, target) {
+    const height = Math.sin(latitude) * Math.sin(angle);
+    const jaw = 1 - 0.13 * THREE.MathUtils.smoothstep(-height, 0.23, 0.95);
+    target.set(Math.cos(angle) * Math.sin(latitude) * 0.284 * jaw,
+      height * 0.293 + 0.012 * Math.cos(latitude),
+      Math.cos(latitude) * 0.302 - 0.035 * Math.max(0, -height) ** 2);
+    return target;
+  }
+
+  // The glass and pressure shell meet at the same curved opening.
+  function panel(glass) {
+    const rows = glass ? 20 : 32;
+    const vertices = [], uv = [], indices = [];
+    for (let row = 0; row <= rows; row++) {
+      const t = row / rows;
+      for (let segment = 0; segment <= segments; segment++) {
+        const angle = segment / segments * Math.PI * 2;
+        const rim = rimAngles(angle);
+        surface(angle, glass ? t * rim : THREE.MathUtils.lerp(rim, Math.PI, t), point);
+        vertices.push(point.x, point.y, point.z);
+        uv.push(segment / segments, t);
+        if (row < rows && segment < segments) {
+          const current = row * (segments + 1) + segment;
+          const next = current + segments + 1;
+          if (!glass || row > 0) indices.push(current, next, current + 1);
+          if (glass || row < rows - 1) indices.push(current + 1, next, next + 1);
+        }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    const normals = geometry.attributes.normal;
+    for (let row = 0; row <= rows; row++) {
+      const first = row * (segments + 1), last = first + segments;
+      if ((glass && row === 0) || (!glass && row === rows)) {
+        for (let i = first; i <= last; i++) normals.setXYZ(i, 0, 0, glass ? 1 : -1);
+      } else {
+        point.fromBufferAttribute(normals, first);
+        point.set(point.x + normals.getX(last), point.y + normals.getY(last), point.z + normals.getZ(last)).normalize();
+        normals.setXYZ(first, point.x, point.y, point.z);
+        normals.setXYZ(last, point.x, point.y, point.z);
+      }
+    }
+    return geometry;
+  }
+
+  const helmet = mesh(root, panel(false), shellMaterial);
+  const visor = mesh(root, panel(true), visorMaterial);
+  const border = Array.from({ length: segments }, (_, i) => {
+    const angle = i / segments * Math.PI * 2;
+    return surface(angle, rimAngles(angle), new THREE.Vector3());
+  });
+  const seam = new THREE.CatmullRomCurve3(border, true);
+  mesh(root, new THREE.TubeGeometry(seam, 96, 0.017, 10, true), equipment.darkMetal);
+  mesh(root, new THREE.TubeGeometry(seam, 96, 0.011, 8, true), equipment.rubber).position.z += 0.013;
+  const collar = mesh(root, new THREE.TorusGeometry(0.159, 0.019, 10, 48), equipment.metal, 0, -0.241, -0.023);
+  collar.rotation.x = Math.PI / 2;
+  collar.scale.y = 0.9;
+
+  box(root, 0.128, 0.052, 0.024, equipment.darkMetal, 0, -0.218, 0.177, 0.011);
+  for (let i = -2; i <= 2; i++) {
+    box(root, 0.012, 0.024, 0.008, equipment.sole, i * 0.020, -0.218, 0.192);
+  }
+  for (const side of [-1, 1]) {
+    const pivot = mesh(root, new THREE.CylinderGeometry(0.061, 0.064, 0.031, 32),
+      equipment.darkMetal, side * 0.269, 0.01, 0.056);
+    pivot.rotation.z = Math.PI / 2;
+    const cap = mesh(root, new THREE.CylinderGeometry(0.044, 0.044, 0.012, 32),
+      equipment.metal, side * 0.288, 0.01, 0.056);
+    cap.rotation.z = Math.PI / 2;
+    box(root, 0.023, 0.030, 0.115, equipment.accent, side * 0.268, -0.071, 0.007, 0.007);
+    box(root, 0.047, 0.047, 0.088, equipment.shell, side * 0.216, 0.142, 0.106, 0.015);
+    mesh(root, new THREE.CircleGeometry(0.015, 20), equipment.glass, side * 0.216, 0.142, 0.152);
+  }
+  label(root, 0.103, 0.039, ['EVA 07'], '#3f4846', 0, 0.038, -0.302, true);
+  return { root, helmet, visor };
 }

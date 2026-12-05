@@ -12,11 +12,15 @@ export function createSpacecraftFlight({ groundHeight = () => 0 } = {}) {
   let upWasHeld = false;
   let targetYaw = 0, targetPitch = 0, landingHeight = 0;
 
-  function reset() {
+  function reset(parked) {
     for (const key of Object.keys(state)) if (key !== 'phase') state[key] = 0;
+    if (Array.isArray(parked) && parked.length === 3 && parked.every(Number.isFinite)) {
+      [state.offsetX, state.offsetZ, state.yaw] = parked;
+    }
     state.phase = 'landed';
     state.height = groundHeight(state);
-    targetYaw = targetPitch = 0;
+    targetYaw = state.yaw;
+    targetPitch = 0;
     landingHeight = state.height;
     upWasHeld = false;
   }

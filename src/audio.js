@@ -13,7 +13,7 @@ import walkingUrl from './assets/SS_SOA_walking_on_gravel.wav?url';
 import rockBreakUrl from './assets/ESM_GB_fx_foley_one_shot_rockbrk_crafting_foley_rock_07_natural_organic_material.wav?url';
 // Local sound design: recorded laser beam plus procedural material textures.
 // Audio is created only after a user gesture; no downloads are required.
-export function createGameAudio() {
+export function createGameAudio({ explorerOnly = false } = {}) {
   let context, master, noise, reflections, cockpitFilter, cockpitGain;
   let inCockpit = false;
   function setCockpit(value) {
@@ -355,7 +355,7 @@ export function createGameAudio() {
     if (type !== 'noise' && !textures.has(type)) voice.source.frequency.setTargetAtTime(frequency, context.currentTime, 0.18);
     voice.filter.frequency.setTargetAtTime(frequency, context.currentTime, 0.15);
   }
-  function update({ playing, indoors, jetpack, beam, shake, wormDistance, wormPresent, wormPhase = wormPresent ? 'emerging' : 'buried', listenerPosition, listenerRight, wormPosition, moving = false, sprinting = false, storm = 0, stormGust = 1 }) {
+  function update({ playing, indoors, jetpack, beam, shake, wormDistance, wormPresent, wormPhase = wormPresent ? 'emerging' : 'buried', listenerPosition, listenerRight, wormPosition, moving = false, sprinting = false, storm = 0, stormGust = 1, blizzard = false, truckSpeed = null }) {
     if (listenerPosition && listenerRight) listener = { ...listenerPosition, rightX: listenerRight.x, rightZ: listenerRight.z };
     const offsetX = (wormPosition?.x ?? listener.x) - listener.x;
     const offsetZ = (wormPosition?.z ?? listener.z) - listener.z;
@@ -420,10 +420,17 @@ export function createGameAudio() {
     } else jetFiring = thrust > 0.18;
     wasPlaying = audible;
     jetSpool += ((audible ? thrust : 0) - jetSpool) * (1 - Math.exp(-dt / (thrust > jetSpool ? 0.22 : 0.4)));
-    updateWind(audible, indoors, storm);
-    updateStormAudio(audible ? storm : 0, indoors, stormGust);
-    loop('base', level * (indoors ? 0.018 : 0), 65, 'sine');
-    loop('ventilation', level * (indoors ? 0.024 : 0), 700, 'noise', 0.3);
+    if (!explorerOnly) {
+      updateWind(audible, indoors, blizzard ? 0 : storm, blizzard ? storm * stormGust : 0);
+      updateStormAudio(audible && !blizzard ? storm : 0, indoors, stormGust);
+      loop('base', level * (indoors ? 0.018 : 0), 65, 'sine');
+      loop('ventilation', level * (indoors ? 0.024 : 0), 700, 'noise', 0.3);
+    }
+    if (truckSpeed !== null || loops.has('truck-motor')) {
+      const speed = Math.min(1, Math.abs(truckSpeed ?? 0) / 23);
+      loop('truck-motor', truckSpeed === null ? 0 : level * (0.023 + speed * 0.12), 59 + speed * 118, 'triangle');
+      loop('truck-tires', level * speed * 0.069, 260 + speed * 480, 'earth');
+    }
     const combustion = thrust * (0.9 + Math.sin(t * 31) * 0.04 + Math.sin(t * 47) * 0.035);
     // Favor low combustion pressure over broadband air hiss.
     loop('jetpack', level * combustion * 0.095, 2400 + jetSpool * 1700, 'noise');
@@ -481,7 +488,7 @@ export function createGameAudio() {
     }
     if (active && walkingVoice) walkingVoice.source.playbackRate.setTargetAtTime(sprinting ? 1.8 : 1, context.currentTime, 0.08);
   }
-  function updateWind(active, indoors = false, storm = 0) {
+  function updateWind(active, indoors = false, storm = 0, blizzard = 0) {
     if (active && !windVoice && windBuffer && context?.state === 'running') {
       const source = context.createBufferSource(); source.buffer = windBuffer; source.loop = true;
       const gain = context.createGain(); gain.gain.value = 0;
@@ -490,7 +497,7 @@ export function createGameAudio() {
       windVoice = { source, gain, filter };
     }
     if (windVoice) {
-      windVoice.gain.gain.setTargetAtTime(active ? (indoors ? 0.07 : 0.50) * (1 - storm * 0.8) : 0, context.currentTime, active ? 0.35 : 0.04);
+      windVoice.gain.gain.setTargetAtTime(active ? (indoors ? 0.07 : 0.5) * (1 - storm * 0.8 + blizzard * 0.8) : 0, context.currentTime, active ? 0.35 : 0.04);
       windVoice.filter.frequency.setTargetAtTime(indoors ? 650 : 16000, context.currentTime, 0.3);
     }
   }

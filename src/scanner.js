@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export function createScanner(scene, container, terrainHeight) {
+export function createScanner(scene, container, terrainHeight, statusId = 'scan-status') {
   let range = 100;
   const duration = 15;
   const origin = new THREE.Vector3();
@@ -12,7 +12,7 @@ export function createScanner(scene, container, terrainHeight) {
   wave.visible = false;
   scene.add(wave);
   const status = document.createElement('div');
-  status.id = 'scan-status'; status.setAttribute('role', 'status'); status.hidden = true;
+  status.id = statusId; status.setAttribute('role', 'status'); status.hidden = true;
   container.append(status);
   const vertices = geometry.attributes.position.array.slice();
   let age = duration;
@@ -36,7 +36,7 @@ export function createScanner(scene, container, terrainHeight) {
     status.hidden = false; status.textContent = 'Umgebung wird gescannt …';
     return true;
   }
-  function update(delta, camera, player, running) {
+  function update(delta, camera, player, running, viewWidth = 1, viewOffset = 0) {
     if (!running) { clear(); return; }
     if (age >= duration) return;
     age += delta;
@@ -59,7 +59,7 @@ export function createScanner(scene, container, terrainHeight) {
       projected.copy(target.object.position); projected.y += target.kind === 'base' ? 5 : target.kind === 'blue-crystal' ? 0.9 : 2;
       projected.project(camera);
       target.label.hidden = !target.detected || !target.object.visible || projected.z < -1 || projected.z > 1 || Math.abs(projected.x) > 0.96 || Math.abs(projected.y) > 0.92;
-      target.label.style.left = `${(projected.x * 0.5 + 0.5) * 100}%`;
+      target.label.style.left = `${((projected.x * 0.5 + 0.5) * viewWidth + viewOffset) * 100}%`;
       target.label.style.top = `${(0.5 - projected.y * 0.5) * 100}%`;
       target.label.style.opacity = String(Math.min(1, duration - age));
       const distanceText = `${Math.round(target.object.position.distanceTo(player))} m`;

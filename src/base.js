@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { adjustResource, resourceAmount } from './inventory-resources.js';
+export { resourceAmount } from './inventory-resources.js';
+import { surfaceFinish } from './surface-detail.js';
+import { excludeFromScreenSpaceLighting } from './scene-ray-tracing.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
@@ -22,16 +26,16 @@ export const catalog = [
   { id: 'jetpack', name: 'Jetpack-Upgrade · +1 m/s Steiggeschwindigkeit', english: 'Jetpack upgrade · +1 m/s climb speed', cors: 35 },
   { id: 'scanner', name: 'Scanner-Upgrade · +50 m Reichweite', english: 'Scanner upgrade · +50 m range', cors: 32 },
 ];
-export function purchase(state, id) {
+export function purchase(state, id, wallet = state) {
   const item = catalog.find(item => item.id === id);
   if (!item) return 'invalid';
-  if ((id === 'medical' && state.health >= 100) || (id === 'laser' && state.laserLevel >= 3)
+  if ((id === 'medical' && wallet.health >= 100) || (id === 'laser' && state.laserLevel >= 3)
     || (id === 'jetpack' && state.jetpackLevel >= 2)
     || (id === 'scanner' && state.scannerLevel >= 3)
     || (id === 'passkey' && state.passKey >= 1)) return 'maximum';
-  if ((state.cors || 0) < item.cors) return 'funds';
-  state.cors -= item.cors;
-  if (id === 'medical') state.health = Math.min(100, state.health + 50);
+  if ((wallet.cors || 0) < item.cors) return 'funds';
+  wallet.cors -= item.cors;
+  if (id === 'medical') wallet.health = Math.min(100, wallet.health + 50);
   else if (id === 'laser') state.laserLevel = (state.laserLevel || 0) + 1;
   else if (id === 'wormhorn') state.wormHorns = (state.wormHorns || 0) + 1;
   else if (id === 'scanner') state.scannerLevel = (state.scannerLevel || 0) + 1;
@@ -45,22 +49,12 @@ export const resourceMarket = [
   { id: 'crystal', name: 'Violetter Kristall', english: 'Purple crystal', cors: 5 },
   { id: 'blue-crystal', name: 'Blauer Kristall', english: 'Blue crystal', cors: 5 },
 ];
-export function resourceAmount(state, id) {
-  if (id === 'stone') return state.stones;
-  if (id === 'crystal') return state.crystals - (state.blueCrystals || 0);
-  if (id === 'blue-crystal') return state.blueCrystals || 0;
-  return 0;
-}
-export function sellResource(state, id, amount = 1) {
+export function sellResource(state, id, amount = 1, wallet = state) {
   const item = resourceMarket.find(item => item.id === id);
   if (!item || !Number.isSafeInteger(amount) || amount <= 0) return 'invalid';
   if (resourceAmount(state, id) < amount) return 'funds';
-  if (id === 'stone') state.stones -= amount;
-  else {
-    state.crystals -= amount;
-    if (id === 'blue-crystal') state.blueCrystals -= amount;
-  }
-  state.cors = (state.cors || 0) + amount * item.cors;
+  adjustResource(state, id, -amount);
+  wallet.cors = (wallet.cors || 0) + amount * item.cors;
   return 'success';
 }
 
@@ -92,11 +86,13 @@ export function createPlanetaryBase(scene) {
   }
   const wallTexture = panelTexture();
   const floorTexture = panelTexture(true); floorTexture.wrapS = floorTexture.wrapT = THREE.RepeatWrapping; floorTexture.repeat.set(3, 3);
-  const floorMaterial = new THREE.MeshStandardMaterial({ color: 0xadb6b2, map: floorTexture, roughness: 0.82, metalness: 0.25 });
-  const shell = new THREE.MeshStandardMaterial({ color: 0xd0d0bf, map: wallTexture, roughness: 0.8, metalness: 0.22 });
+  const floorMaterial = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xadb6b2, map: floorTexture, roughness: 0.82, metalness: 0.25 }), 'polymer');
+  floorMaterial.userData.receiveRayBounce = false;
+  const shell = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xd0d0bf, map: wallTexture, roughness: 0.8, metalness: 0.22 }), 'coated');
   const dark = new THREE.MeshStandardMaterial({ color: 0x263339, roughness: 0.6, metalness: 0.5 });
-  const trim = new THREE.MeshStandardMaterial({ color: 0xd18d42, roughness: 0.5, metalness: 0.4 });
+  const trim = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xd18d42, roughness: 0.5, metalness: 0.4 }), 'coated');
   const glow = new THREE.MeshStandardMaterial({ color: 0x78ffe4, emissive: 0x36dfc6, emissiveIntensity: 1.4 });
+  excludeFromScreenSpaceLighting(glow);
   const walls = [];
   let furnitureHeight = false;
   function box(w, h, d, x, y, z, material, collision = false) {
@@ -131,7 +127,7 @@ export function createPlanetaryBase(scene) {
   const roof = box(12.6, 0.35, 12.6, 0, 4.75, 0, shell);
   const rooftop = new THREE.Group(); group.add(rooftop);
   const panel = box(7, 0.12, 4, 0, 5, -1, dark); rooftop.attach(panel);
-  const solar = new THREE.MeshStandardMaterial({ color: 0x152b48, metalness: 0.65, roughness: 0.28 });
+  const solar = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0x152b48, metalness: 0.65, roughness: 0.28 }), 'glass');
   const cells = box(6.8, 0.035, 3.8, 0, 5.08, -1, solar); rooftop.attach(cells);
   for (let x = -3.3; x <= 3.4; x += 0.55) {
     const line = box(0.018, 0.012, 3.8, x, 5.11, -1, shell); rooftop.attach(line);

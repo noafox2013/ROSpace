@@ -30,7 +30,9 @@ export function createStormWeather(random = Math.random, onWarning = () => {}, o
 }
 
 export function createSandstorm(scene, onWarning, onEnd, groundHeight = () => 0) {
-  const weather = createStormWeather(Math.random, onWarning, onEnd);
+  let blizzard = false;
+  const weather = createStormWeather(Math.random, () => onWarning?.(blizzard), () => onEnd?.(blizzard));
+  const windDirection = new THREE.Vector3(32, 0, 12).normalize();
   const count = 2800;
   const positions = new Float32Array(count * 6);
   const geometry = new THREE.BufferGeometry();
@@ -82,7 +84,7 @@ export function createSandstorm(scene, onWarning, onEnd, groundHeight = () => 0)
   function updateTornadoes(delta, player) {
     for (let index = 0; index < tornadoes.length; index++) {
       const tornado = tornadoes[index], group = tornado.group;
-      group.visible = intensity > 0.15;
+      group.visible = !blizzard && intensity > 0.15;
       if (!group.visible) { tornado.placed = false; continue; }
       if (!tornado.placed || Math.hypot(group.position.x - player.x, group.position.z - player.z) > 85) {
         if (delta <= 0) continue;
@@ -106,11 +108,19 @@ export function createSandstorm(scene, onWarning, onEnd, groundHeight = () => 0)
   const overlay = document.createElement('div');
   overlay.id = 'sandstorm-haze'; overlay.setAttribute('aria-hidden', 'true');
   document.querySelector('#app').append(overlay);
-  const sandColor = new THREE.Color(), sandTint = new THREE.Color(0xd8aa79);
+  const fogTint = new THREE.Color();
+  const sandTint = new THREE.Color(0xd8aa79);
+  const snowTint = new THREE.Color(0xdceefb);
   let intensity = 0, time = 0, gust = 0.85;
   return {
     ...weather,
-    update(delta, player, indoors) {
+    update(delta, player, indoors, inIceBiome = false) {
+      if (inIceBiome !== blizzard) {
+        blizzard = inIceBiome;
+        overlay.classList.toggle('blizzard', blizzard);
+        const { warned, duration } = weather.snapshot();
+        if (delta > 0 && warned && duration === 0) onWarning?.(blizzard);
+      }
       intensity = weather.update(delta); time += delta;
       updateTornadoes(delta, player);
       const exposure = intensity * (indoors ? 0.08 : 1);
@@ -132,19 +142,21 @@ export function createSandstorm(scene, onWarning, onEnd, groundHeight = () => 0)
       }
       grains.visible = intensity > 0.01 && !indoors;
       grains.position.copy(player);
-      material.opacity = exposure * 0.65;
+      material.opacity = exposure * (blizzard ? 0.91 : 0.65);
       if (grains.visible) {
         for (let i = 0; i < count; i++) {
           const offset = i * 6;
-          positions[offset] += delta * (32 + i % 13) * gust - moveX;
-          positions[offset + 1] += delta * (Math.sin(time * 2 + positions[offset] * 0.15 + i) * 2.8 - 1.4) - moveY;
+          const fall = blizzard ? 5 + i % 6 * 0.6 : 1.4;
+          positions[offset] += delta * ((blizzard ? 37 : 32) + i % 13) * gust - moveX;
+          positions[offset + 1] += delta * (Math.sin(time * 2 + positions[offset] * 0.15 + i) * 2.8 - fall) - moveY;
           positions[offset + 2] += delta * (12 * gust + Math.sin(time + i * 0.4) * 2) - moveZ;
           positions[offset] = THREE.MathUtils.euclideanModulo(positions[offset] + 50, 100) - 50;
           positions[offset + 2] = THREE.MathUtils.euclideanModulo(positions[offset + 2] + 50, 100) - 50;
           positions[offset + 1] = THREE.MathUtils.euclideanModulo(positions[offset + 1] + 20, 48) - 20;
-          positions[offset + 3] = positions[offset] - (0.18 + i % 5 * 0.09) * gust;
-          positions[offset + 4] = positions[offset + 1] + 0.03;
-          positions[offset + 5] = positions[offset + 2] - (0.07 + i % 5 * 0.035) * gust;
+          const trail = (0.18 + i % 5 * 0.09) * gust;
+          positions[offset + 3] = positions[offset] - trail * (blizzard ? 0.78 : 1);
+          positions[offset + 4] = positions[offset + 1] + (blizzard ? trail * 0.38 : 0.03);
+          positions[offset + 5] = positions[offset + 2] - trail * 0.39;
         }
         attribute.needsUpdate = true;
       }
@@ -154,23 +166,30 @@ export function createSandstorm(scene, onWarning, onEnd, groundHeight = () => 0)
     applyAtmosphere() {
       const exposure = Number(overlay.style.opacity) / 0.4 || 0;
       // Base daylight/night colors are calculated first each frame.
-      sandColor.copy(scene.fog.color).multiply(sandTint);
-      scene.fog.color.lerp(sandColor, Math.min(1, exposure));
-      material.color.copy(scene.fog.color).lerp(sandTint, 0.25);
+      const tint = blizzard ? snowTint : sandTint;
+      fogTint.copy(scene.fog.color);
+      if (blizzard) fogTint.lerp(snowTint, 0.55);
+      else fogTint.multiply(sandTint);
+      scene.fog.color.lerp(fogTint, Math.min(1, exposure));
+      material.color.copy(scene.fog.color).lerp(tint, blizzard ? 0.64 : 0.25);
       curtainMaterial.color.copy(scene.fog.color);
       for (const tornado of tornadoes) tornado.setAtmosphere(scene.fog.color);
       scene.fog.near = THREE.MathUtils.lerp(CLEAR_FOG_NEAR, 1.5, Math.min(1, exposure));
-      scene.fog.far = THREE.MathUtils.lerp(CLEAR_FOG_FAR, 18, Math.min(1, exposure ** 0.2));
+      scene.fog.far = THREE.MathUtils.lerp(CLEAR_FOG_FAR, blizzard ? 13 : 18, Math.min(1, exposure ** 0.2));
     },
     reset() {
       weather.reset(); intensity = time = 0; hasPreviousPlayer = false;
+      blizzard = false;
+      overlay.classList.remove('blizzard');
       overlay.style.opacity = '0'; grains.visible = curtains.visible = false;
       for (const tornado of tornadoes) { tornado.placed = false; tornado.group.visible = false; }
     },
-    getTornadoes: () => intensity > 0.45 ? tornadoes.filter(t => t.placed).map(t => ({
+    getTornadoes: () => !blizzard && intensity > 0.45 ? tornadoes.filter(t => t.placed).map(t => ({
       x: t.group.position.x, z: t.group.position.z, radius: t.radius, height: t.height,
     })) : [],
     getIntensity: () => intensity,
+    isBlizzard: () => blizzard,
     getGust: () => gust,
+    getWindDirection: () => windDirection,
   };
 }

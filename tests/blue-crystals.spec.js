@@ -50,6 +50,7 @@ test('small blue crystals stay clustered, share the purple destruction sound and
     ` });
   });
   await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 1;
     let locked = null;
     Object.defineProperty(document, 'pointerLockElement', { get: () => locked });
     HTMLCanvasElement.prototype.requestPointerLock = async function () { locked = this; document.dispatchEvent(new Event('pointerlockchange')); };
@@ -106,10 +107,10 @@ test('small blue crystals stay clustered, share the purple destruction sound and
     expect(loaded[i].x).toBeCloseTo(saved[i].x, 8);
     expect(loaded[i].z).toBeCloseTo(saved[i].z, 8);
   }
-  expect((await read()).crystals).toBe(2);
+  expect((await read()).crystals).toBe(4);
   await expect(page.locator('#inventory-blue-crystal small')).toHaveText('1 Stück');
-  await expect(page.locator('#inventory-crystal small')).toHaveText('1 Stück');
-  await expect(page.locator('#inventory-total')).toHaveText('2 gesammelt');
+  await expect(page.locator('#inventory-crystal small')).toHaveText('3 Stück');
+  await expect(page.locator('#inventory-total')).toHaveText('4 gesammelt');
   await page.evaluate(() => window.blueTest.travel());
   const distant = await read();
   for (const group of distant.groups) {

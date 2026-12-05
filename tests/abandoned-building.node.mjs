@@ -4,8 +4,8 @@ import * as THREE from 'three';
 import { abandonedLocation, createAbandonedBuilding } from '../src/abandoned-building.js';
 import { purchase } from '../src/base.js';
 
-test('abandoned building is 300 metres from spawn', () => {
-  assert.equal(Math.hypot(abandonedLocation.x, abandonedLocation.z - 2.15), 300);
+test('abandoned building is 320 metres from spawn', () => {
+  assert.equal(Math.hypot(abandonedLocation.x, abandonedLocation.z - 2.15), 320);
 });
 test('pass key costs Cors only once and unlocks the entrance', () => {
   const state = { cors: 60, stones: 30, crystals: 10, passKey: 0 };

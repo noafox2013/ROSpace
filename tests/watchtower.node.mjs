@@ -74,3 +74,23 @@ test('the lift floor and threshold have exactly one surface at either landing',(
     if(stop===0.2){tower.lift.activate(player);complete(tower,player);}
   }
 });
+
+test('the wider cabin supports walking outside the old footprint and keeps the camera inside', () => {
+  const tower = make();
+  const origin = tower.group.position;
+  const floor = tower.ground + watchtowerDeckHeight;
+  const player = new THREE.Vector3(origin.x + 5.3, floor + 1, origin.z);
+  assert(tower.inside(player));
+  assert(tower.supports(player));
+
+  const camera = player.clone().add(new THREE.Vector3(3, 2, 0));
+  tower.positionCamera(player, 0, camera);
+  assert(camera.x - origin.x > 5.3);
+  assert(tower.inside(camera));
+
+  const stepIntoWall = player.clone().add(new THREE.Vector3(0.6, 0, 0));
+  const height = floor - terrain(stepIntoWall.x, stepIntoWall.z);
+  tower.resolve(stepIntoWall, height, height, player);
+  assert(stepIntoWall.x < origin.x + 5.65);
+  assert(tower.supports(stepIntoWall));
+});

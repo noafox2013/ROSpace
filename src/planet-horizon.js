@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { iceCoverageShader } from './terrain-biomes.js';
 
 export const PLANET_RADIUS = 50000;
 export const TERRAIN_FADE_START = 600;
@@ -26,7 +27,7 @@ export function planetSurfaceDistance(altitude, directionY) {
   return directionY<0 && discriminant>=0 ? c/(-b+Math.sqrt(discriminant)) : null;
 }
 
-export function installPlanetHorizon(skyDome, terrainHeight) {
+export function installPlanetHorizon(skyDome, terrainHeight, spawnZ) {
   const uniforms=skyDome.material.uniforms;
   uniforms.planetHeight={value:1};
   uniforms.planetWorldXZ={value:new THREE.Vector2()};
@@ -37,6 +38,7 @@ export function installPlanetHorizon(skyDome, terrainHeight) {
       uniform vec2 planetWorldXZ;
       uniform vec3 planetFogColor;
       uniform vec2 planetFogRange;
+      ${iceCoverageShader(spawnZ)}
       vec3 planetBackground(vec3 direction, vec3 skyColor) {
         const float radius=${PLANET_RADIUS.toFixed(1)};
         float height=max(0.1,planetHeight);
@@ -50,6 +52,8 @@ export function installPlanetHorizon(skyDome, terrainHeight) {
         float variation=stormNoise(worldXZ*0.0015)+stormNoise(worldXZ*0.004+19.0)*0.2;
         float daylight=smoothstep(-0.2,0.4,sunDirection.y);
         vec3 soil=mix(vec3(0.018,0.014,0.02),vec3(0.25,0.105,0.052),daylight);
+        vec3 ice=mix(vec3(0.032,0.047,0.076),vec3(0.54,0.66,0.74),daylight);
+        soil=mix(soil,ice,planetIceCoverage(worldXZ));
         soil*=0.94+variation*0.12;
         // Dust accumulates gradually along the view ray, instead of forming a colored wall.
         float airDistance=distanceToGround*exp(-height/3500.0);

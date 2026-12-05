@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surfaceFinish } from './surface-detail.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { watchtowerLocation } from './watchtower.js';
 
@@ -11,11 +12,14 @@ export function excavateTreasure(state) {
   return true;
 }
 
-export function openTreasure(state) {
-  if (!state.treasureScanned || !state.treasureExcavated || state.treasureOpened) return false;
+export function canRecoverLandingStrut(state, player = state) {
+  return !!state.treasureScanned && !player.spacecraftRepaired && !player.landingStrut;
+}
+
+export function openTreasure(state, player = state) {
+  if (!state.treasureExcavated || !canRecoverLandingStrut(state, player)) return false;
   state.treasureOpened = 1;
-  // Older saves with an already repaired ship keep that repair and an empty chest.
-  if (!state.spacecraftRepaired) state.landingStrut = 1;
+  player.landingStrut = 1;
   return true;
 }
 
@@ -27,7 +31,7 @@ export function createSpaceTreasure(scene, terrainHeight) {
   const dark = new THREE.MeshStandardMaterial({ color: 0x19252c, metalness: 0.6, roughness: 0.7 });
   const trim = new THREE.MeshStandardMaterial({ color: 0xc89f55, metalness: 0.5, roughness: 0.65 });
   const glow = new THREE.MeshBasicMaterial({ color: 0x93f4dd, toneMapped: false });
-  const sand = new THREE.MeshStandardMaterial({ color: 0xad7348, roughness: 1 });
+  const sand = surfaceFinish(new THREE.MeshStandardMaterial({ color: 0xad7348, roughness: 1 }), 'mineral');
   function box(w,h,d,x,y,z,material,parent) {
     const mesh = new THREE.Mesh(new RoundedBoxGeometry(w,h,d,2,0.035), material);
     mesh.position.set(x,y,z); mesh.castShadow = mesh.receiveShadow = true; parent.add(mesh); return mesh;
@@ -73,25 +77,26 @@ export function createSpaceTreasure(scene, terrainHeight) {
     scanElapsed=null;excavation=state.treasureExcavated?1:0;opening=state.treasureOpened?1:0;
     sync(state);
   }
-  function sync(state) {
+  function sync(state, partner) {
     crate.visible=!!state.treasureExcavated;
     crate.position.y=THREE.MathUtils.lerp(-1.2,0.08,excavation);
     soil.visible=!!state.treasureExcavated;
     lid.rotation.x=-opening*1.85;
-    strut.visible=!state.treasureOpened;
-    marker.visible=!!state.treasureScanned&&!state.treasureOpened;
+    const strutAvailable = canRecoverLandingStrut(state) || (partner && canRecoverLandingStrut(state, partner));
+    strut.visible = !state.treasureOpened || Boolean(strutAvailable);
+    marker.visible = Boolean(strutAvailable);
     pulse.visible=scanElapsed!==null;
   }
-  function near(player,state) {
-    return !!state.treasureScanned&&!state.treasureOpened
-      && Math.hypot(player.x-group.position.x,player.z-group.position.z)<2.8
-      && Math.abs(player.y-1-ground)<1.5;
+  function near(position, state, player = state) {
+    return canRecoverLandingStrut(state, player)
+      && Math.hypot(position.x-group.position.x,position.z-group.position.z)<2.8
+      && Math.abs(position.y-1-ground)<1.5;
   }
-  function interact(state,player) {
-    if(!near(player,state))return null;
+  function interact(state, position, player = state) {
+    if(!near(position, state, player))return null;
     if(!state.treasureExcavated)return excavateTreasure(state)?'excavated':null;
     if(excavation<0.99)return 'digging';
-    return openTreasure(state)?'opened':null;
+    return openTreasure(state, player)?'opened':null;
   }
   function startScan(state) {
     if(state.treasureOpened)return 'collected';
@@ -99,7 +104,7 @@ export function createSpaceTreasure(scene, terrainHeight) {
     if(scanElapsed!==null)return 'scanning';
     scanElapsed=0;return 'started';
   }
-  function update(delta,state) {
+  function update(delta, state, partner) {
     time+=delta;
     let completed=false;
     if(scanElapsed!==null) {
@@ -111,7 +116,7 @@ export function createSpaceTreasure(scene, terrainHeight) {
     if(state.treasureExcavated)excavation=Math.min(1,excavation+delta/1.2);
     if(state.treasureOpened)opening=Math.min(1,opening+delta/0.8);
     ring.rotation.z=time*0.25;diamond.rotation.y=time*0.7;beamMaterial.opacity=0.6+Math.sin(time*2.5)*0.1;
-    sync(state);return completed;
+    sync(state, partner);return completed;
   }
   function resolve(player,state) {
     if(!state.treasureExcavated || excavation<0.9 || player.y-1>ground+1.05 || player.y+1<ground)return;

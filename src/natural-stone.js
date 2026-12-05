@@ -135,5 +135,6 @@ export function createNaturalStoneMaterial(base, variant, fresh = false) {
     `);
   };
   material.customProgramCacheKey = () => fresh ? 'fresh-stone-v2' : 'weathered-stone-v2';
+  material.userData.surfaceFinish = 'native';
   return material;
 }

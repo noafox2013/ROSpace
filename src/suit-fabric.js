@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surfaceFinish } from './surface-detail.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 // One tile represents 8 cm of woven outer restraint fabric. Colour, relief and
@@ -39,12 +40,12 @@ export function createSuitFabric(renderer) {
     return texture;
   });
   textures[0].colorSpace = THREE.SRGBColorSpace;
-  const make = (color, bumpScale, sheen) => new THREE.MeshPhysicalMaterial({
+  const make = (color, bumpScale, sheen) => surfaceFinish(new THREE.MeshPhysicalMaterial({
     color, map: textures[0], bumpMap: textures[1], roughnessMap: textures[2],
     bumpScale, roughness: 1, metalness: 0, sheen,
     sheenColor: new THREE.Color(0xf3ead7), sheenRoughness: 0.93,
     vertexColors: true,
-  });
+  }), 'native');
   return {
     shell: make(0xf4f1e6, 0.0013, 0.38),
     panel: make(0xe3dfd1, 0.001, 0.3),
