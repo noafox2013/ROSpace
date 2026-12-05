@@ -24,7 +24,7 @@ test('buttons trigger once per press and recover after disconnect', () => {
   assert.equal(read([]), null);
   assert.equal(read([controller]).pressed[3], true);
 });
-test('keeps the selected controller and ignores unmapped devices', () => {
+test('keeps the selected controller and ignores devices without a playable stick', () => {
   const read = createGamepadReader(), first = pad(0), second = pad(1);
   first.axes[0] = 1;
   read([first]);
@@ -32,7 +32,21 @@ test('keeps the selected controller and ignores unmapped devices', () => {
   first.connected = false;
   assert.equal(read([first, second]).x, 0);
   second.mapping = '';
+  second.axes = [];
   assert.equal(read([second]), null);
+});
+
+test('an unmapped second controller still supplies its left stick', () => {
+  const read = createPlayerGamepadReader(), first = pad(0), second = pad(3);
+  second.mapping = '';
+  second.axes = [0, -1, 1, 1];
+  second.buttons[9].pressed = true;
+  const [primary, partner] = read([first, null, null, second], true);
+  assert.equal(primary.index, 0);
+  assert.equal(partner.index, 3);
+  assert.equal(partner.y, -1);
+  assert.equal(partner.lookX, 0);
+  assert.equal(partner.pressed[9], false);
 });
 
 test('a single split-screen controller defaults to player one and can be assigned to player two', () => {

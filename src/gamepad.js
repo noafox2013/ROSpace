@@ -35,21 +35,28 @@ export function stick(x = 0, y = 0, deadzone = 0.18) {
   return [x * scale, y * scale];
 }
 
+function isPlayablePad(pad) {
+  return pad?.connected && (pad.mapping === 'standard'
+    || (pad.mapping === '' && pad.axes.length >= 2 && pad.buttons.length >= 8));
+}
+
 export function createGamepadReader() {
   let index = null;
   let previous = [];
   return function read(pads = []) {
-    const available = Array.from(pads).filter(pad => pad?.connected && pad.mapping === 'standard');
+    const available = Array.from(pads).filter(isPlayablePad);
     const pad = available.find(pad => pad.index === index) ?? available[0];
     if (!pad) { index = null; previous = []; return null; }
     if (index !== pad.index) previous = [];
     index = pad.index;
-    const buttons = Array.from({ length: 17 }, (_, i) => Boolean(pad.buttons[i]?.pressed || pad.buttons[i]?.value > 0.5));
+    const standard = pad.mapping === 'standard';
+    // Unmapped pads can supply a left stick without reliable button or right-stick assignments.
+    const buttons = Array.from({ length: 17 }, (_, i) => standard && Boolean(pad.buttons[i]?.pressed || pad.buttons[i]?.value > 0.5));
     const pressed = buttons.map((down, i) => down && !previous[i]);
     previous = buttons;
     const [x, y] = stick(pad.axes[0], pad.axes[1]);
-    const [lookX, lookY] = stick(pad.axes[2], pad.axes[3]);
-    return { index, x, y, lookX, lookY, buttons, pressed,
+    const [lookX, lookY] = standard ? stick(pad.axes[2], pad.axes[3]) : [0, 0];
+    return { index, standard, x, y, lookX, lookY, buttons, pressed,
       active: buttons.some(Boolean) || Boolean(x || y || lookX || lookY) };
   };
 }
@@ -61,7 +68,7 @@ export function createPlayerGamepadReader() {
   let partnerIndex = null;
   let previousSingleOwner = 0;
   return (pads, multiplayer, singleOwner = 0) => {
-    const available = pads.filter(pad => pad?.connected && pad.mapping === 'standard');
+    const available = pads.filter(isPlayablePad);
     const ownerChanged = singleOwner !== previousSingleOwner;
     previousSingleOwner = singleOwner;
     if (!multiplayer) {

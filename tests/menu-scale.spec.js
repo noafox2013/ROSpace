@@ -101,19 +101,24 @@ test('in-game dialogs double their controls and stay inside the viewport or play
   });
   await expect(inventory).toBeVisible();
   await expect(partnerInventory).toBeVisible();
-  await page.evaluate(() => {
+  const scrolled = await page.evaluate(() => {
     for (const pad of window.menuPads) pad.buttons[3].pressed = false;
     window.stepInventoryControllers();
-    window.menuPads[1].buttons[1].pressed = true;
+    for (const pad of window.menuPads) pad.axes[3] = 1;
+    for (let i = 0; i < 12; i++) window.stepInventoryControllers();
+    const offsets = [...document.querySelectorAll('.inventory-window')].map(dialog =>
+      dialog.scrollTop * Number(getComputedStyle(dialog).zoom));
+    window.menuPads[1].buttons[3].pressed = true;
     window.stepInventoryControllers();
+    return offsets;
   });
+  expect(scrolled.every(offset => offset > 300)).toBe(true);
   await expect(partnerInventory).toBeHidden();
   await expect(inventory).toBeVisible();
 
   const before = await page.evaluate(() => window.partnerPosition());
   await page.evaluate(() => {
-    window.menuPads[0].connected = false;
-    window.menuPads[1].buttons[1].pressed = false;
+    window.menuPads[1].buttons[3].pressed = false;
     window.menuPads[1].axes[1] = -1;
     for (let i = 0; i < 20; i++) window.stepInventoryControllers();
   });
@@ -121,4 +126,18 @@ test('in-game dialogs double their controls and stay inside the viewport or play
   expect(Math.hypot(after[0] - before[0], after[1] - before[1])).toBeGreaterThan(1);
   await expect(page.locator('#pause-menu')).toBeHidden();
   await expect(inventory).toBeVisible();
+
+  const rawBefore = await page.evaluate(() => window.partnerPosition());
+  const primaryWhileOpen = await page.evaluate(() => window.primaryPosition());
+  await page.evaluate(() => {
+    window.menuPads[1].mapping = '';
+    for (let i = 0; i < 20; i++) window.stepInventoryControllers();
+  });
+  const rawAfter = await page.evaluate(() => window.partnerPosition());
+  expect(Math.hypot(rawAfter[0] - rawBefore[0], rawAfter[1] - rawBefore[1])).toBeGreaterThan(1);
+  expect(await page.evaluate(() => window.primaryPosition())).toEqual(primaryWhileOpen);
+  await page.keyboard.press('e');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#primary-controller-connection')).toHaveText('Controller verbunden');
+  await expect(page.locator('#partner-controller-connection')).toHaveText('Nur linker Stick erkannt');
 });

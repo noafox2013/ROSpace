@@ -153,6 +153,9 @@ const startButton = document.querySelector('#start-button');
 const splitScreenToggle = document.querySelector('#split-screen-toggle');
 const singleControllerPlayer = document.querySelector('#single-controller-player');
 const singleControllerSetting = document.querySelector('#single-controller-setting');
+const controllerConnections = ['#primary-controller-connection', '#partner-controller-connection'].map(selector => document.querySelector(selector));
+const partnerControllerConnectHint = document.querySelector('#partner-controller-connect-hint');
+const previousControllerConnections = [undefined, undefined];
 singleControllerPlayer.value = localStorage.getItem('rust-mesa-single-controller') === '1' ? '1' : '0';
 singleControllerPlayer.addEventListener('change', () => localStorage.setItem('rust-mesa-single-controller', singleControllerPlayer.value));
 const splitScreenOverlay = document.querySelector('#split-screen-overlay');
@@ -6215,7 +6218,17 @@ function updateController(delta, inputDelta = delta) {
   const multiplayer = isSplitScreenActive();
   const [primary, second] = readPlayerGamepads(pads, multiplayer, Number(singleControllerPlayer.value));
   partnerPad = document.hasFocus() && !document.hidden ? second : null;
-  partnerControllerControls.hidden = !second;
+  partnerControllerControls.hidden = !second?.standard;
+  if (multiplayer) {
+    for (const [index, controller] of [primary, second].entries()) {
+      const connection = controller?.standard;
+      if (previousControllerConnections[index] === connection && controllerConnections[index].textContent) continue;
+      previousControllerConnections[index] = connection;
+      controllerConnections[index].textContent = controller
+        ? (connection ? 'Controller verbunden' : 'Nur linker Stick erkannt') : 'Kein Controller erkannt';
+    }
+    partnerControllerConnectHint.hidden = Boolean(second);
+  }
   let modal = globalDialog();
   const primaryPanel = playerPanel();
   const partnerPanel = playerPanel(true);

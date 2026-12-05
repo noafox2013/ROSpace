@@ -587,6 +587,7 @@ dialog:where(:not(#delete-save-dialog)) {
   color: #f5e7d5;
   font: inherit;
 }
+.controller-connections { color: #cbb79e; font-size: 13px; }
 #save-name:focus-visible, #language-select:focus-visible { outline: 2px solid #f0a95f; outline-offset: 2px; }
 #load-button { max-width: min(620px, 100%); overflow-wrap: anywhere; height: auto; }
 

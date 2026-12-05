@@ -39,7 +39,9 @@ export function createGamepadCursor(id = 'controller-cursor') {
       x = Math.max(bounds.left + 1, Math.min(bounds.right - 2, x + pad.x * 400 * delta));
       y = Math.max(bounds.top + 1, Math.min(bounds.bottom - 2, y + pad.y * 400 * delta));
       cursor.style.transform = `translate(${x / zoom}px, ${y / zoom}px)`;
-      if (pad.lookY) scrollMenu(menu, document.elementFromPoint(x, y), pad.lookY * 420 * menuScrollMultiplier * delta / zoom);
+      if (pad.lookY) {
+        scrollMenu(menu, document.elementFromPoint(x, y), pad.lookY * 420 * menuScrollMultiplier * delta / zoom);
+      }
       const hit = document.elementFromPoint(x, y);
       const target = hit?.closest('button, select, input, [tabindex="0"]');
       highlight(items.includes(target) ? target : null, focusItem);
