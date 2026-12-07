@@ -260,6 +260,43 @@ dialog:where(:not(#delete-save-dialog)) {
   cursor: pointer;
 }
 
+.start-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.start-actions #trailer-button {
+  color: #ffdfbe;
+  border: 1px solid #bb825d;
+  background: #271a14d9;
+  box-shadow: none;
+  min-width: 0;
+}
+#trailer-menu {
+  width: min(620px, calc((100vw - 32px) / var(--menu-scale)));
+  padding: min(16px, var(--menu-padding));
+  color: #f5e7d5;
+  background: #201610;
+  border: 1px solid #86664b;
+  border-radius: 12px;
+  cursor: auto;
+}
+#trailer-menu::backdrop { background: #100b09df; }
+#trailer-menu header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+#trailer-title { font-size: 1rem; margin: 0; }
+#trailer-close {
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid #86664b;
+  border-radius: 5px;
+  background: #473023;
+  color: inherit;
+  cursor: pointer;
+}
+#gameplay-trailer {
+  display: block;
+  width: 100%;
+  max-height: calc((100dvh - 150px) / var(--menu-scale));
+  aspect-ratio: 16 / 9;
+  background: #090706;
+}
+
 .overlay button:focus-visible,
 .control:focus-visible {
   outline: 3px solid #ffffff;

@@ -1,4 +1,7 @@
 const translations = [
+  ['Gameplay-Trailer', 'Gameplay trailer'],
+  ['Schliessen', 'Close'],
+  ['Der Trailer konnte nicht geladen werden.', 'The trailer could not be loaded.'],
   ['Fahrzeug rufen', 'Call a vehicle'],
   ['Raumschiff herbeirufen', 'Call spacecraft'],
   ['Space-Truck herbeirufen', 'Call space truck'],
@@ -137,6 +140,7 @@ const translations = [
   ['Spiel gespeichert und beendet. Du kannst deinen Spielstand später laden.', 'Game saved and closed. You can load your saved game later.'],
   ['Neues Spiel', 'New game'], ['Leben', 'Health'], ['Lebenspunkte', 'Health points'],
   ['Stein zerstören', 'Destroy rock'], ['Kupfer abbauen', 'Mine copper'], ['Kupfer', 'Copper'], ['Kupfermine', 'Copper mine'], ['Kristall abbauen', 'Mine crystal'],
+  ['Gold abbauen', 'Mine gold'], ['Goldader', 'Gold vein'],
   ['Eiskristall abbauen', 'Mine ice crystal'], ['Eiskristall', 'Ice crystal'], ['Salz', 'Salt'],
   ['Fortschritt der Steinzerstörung', 'Rock destruction progress'],
   ['Dein Inventar', 'Your inventory'], ['Inventar schließen', 'Close inventory'],

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createSandworm } from '../src/sandworm.js';
 
-function airborneWorm() {
-  const worm = createSandworm(() => 0);
+function airborneWorm(onWeakPointHit) {
+  const worm = createSandworm(() => 0, undefined, [], undefined, onWeakPointHit);
   const player = new THREE.Vector3(0, 1, 0);
   worm.reset(player, 0);
   worm.update(3, player, 0);
@@ -15,6 +15,46 @@ test('the mouth catches an explorer inside its opening', () => {
   const worm = airborneWorm();
   const player = worm.object.position.clone();
   assert.equal(worm.update(0, player, 0), 'mouth');
+});
+
+test('only accepted weak-point hits trigger the hurt cue, including the final hit', () => {
+  const cues = [];
+  const worm = airborneWorm(position => cues.push(position.clone()));
+  const target = worm.object.getObjectByName('sandworm-weak-point');
+  assert.equal(worm.hitLaser(worm.object.children[0]), false);
+  assert.equal(worm.hitLaser(target, 'beam'), true);
+  assert.equal(worm.hitLaser(target, 'beam'), false);
+  worm.update(0.65, new THREE.Vector3(), 0, true);
+  assert.equal(worm.hitLaser(target, 'beam'), true);
+  assert.equal(worm.hitLaser(target), false);
+  assert.equal(cues.length, 2);
+  assert(cues[0].distanceTo(cues[1]) > 1);
+});
+
+test('four jaws flare during the breach and snap shut on the descent', () => {
+  const worm = airborneWorm();
+  const jaws = Array.from({ length: 4 }, (_, index) => worm.object.getObjectByName(`sandworm-jaw-${index}`));
+  assert.equal(worm.getSoundPhase(), 'emerging');
+  assert(jaws.every(jaw => jaw.rotation.x < -0.2));
+  assert(new Set(jaws.map(jaw => jaw.rotation.x)).size > 1);
+
+  worm.update(2.8, new THREE.Vector3(0, 1, 0), 0, true);
+  assert.equal(worm.getSoundPhase(), 'diving');
+  assert(jaws.every(jaw => jaw.rotation.x > 0.18));
+});
+
+test('the connected skin deforms between body joints without opening its seam', () => {
+  const worm = airborneWorm();
+  const skin = worm.object.getObjectByName('sandworm-torso');
+  const positions = skin.geometry.attributes.position;
+  const at = index => new THREE.Vector3().fromBufferAttribute(positions, index);
+  const sample = 60 * 31;
+  const before = at(sample);
+  const bindSpan = before.distanceTo(at(sample + 31));
+  worm.update(0.4, new THREE.Vector3(0, 1, 0), 0, true);
+  assert(before.distanceTo(at(sample)) > 0.2);
+  assert(at(sample).distanceTo(at(sample + 30)) < 0.0001);
+  assert(Math.abs(at(sample).distanceTo(at(sample + 31)) - bindSpan) > 0.001);
 });
 
 test('body contact causes a graze and pushes the explorer away', () => {

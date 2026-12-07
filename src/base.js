@@ -48,6 +48,7 @@ export const resourceMarket = [
   { id: 'stone', name: 'Stein', english: 'Rock', cors: 1 },
   { id: 'crystal', name: 'Violetter Kristall', english: 'Purple crystal', cors: 5 },
   { id: 'blue-crystal', name: 'Blauer Kristall', english: 'Blue crystal', cors: 5 },
+  { id: 'gold', name: 'Gold', english: 'Gold', cors: 12 },
 ];
 export function sellResource(state, id, amount = 1, wallet = state) {
   const item = resourceMarket.find(item => item.id === id);

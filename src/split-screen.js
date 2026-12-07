@@ -5,7 +5,7 @@ export const partnerKeys = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftRight', 'Enter', 'KeyI', 'KeyK', 'KeyN', 'KeyM', 'Slash',
 ]);
 
-export function createSplitScreenPartner(scene, astronaut, limbs, terrainHeight, resolveMovement, laser) {
+export function createSplitScreenPartner(scene, astronaut, limbs, terrainHeight, resolveMovement, laser, groundForExplorer = terrainHeight) {
   const avatar = astronaut.clone();
   avatar.name = 'split-screen-astronaut';
   avatar.visible = false;
@@ -65,12 +65,12 @@ export function createSplitScreenPartner(scene, astronaut, limbs, terrainHeight,
     const flightView = THREE.MathUtils.lerp(1, 1.45, THREE.MathUtils.smoothstep(height, 0.3, 3));
     const offset = firstPerson ? 0.48 : -5 * flightView;
     camera.position.set(position.x + x * offset, position.y + (firstPerson ? 1.25 : 2.8 * flightView), position.z + z * offset);
-    camera.position.y = Math.max(camera.position.y, terrainHeight(camera.position.x, camera.position.z) + 0.35);
+    camera.position.y = Math.max(camera.position.y, groundForExplorer(camera.position.x, camera.position.z, position) + 0.35);
     camera.rotation.set(pitch, yaw + Math.PI, 0, 'YXZ');
     camera.updateMatrixWorld(true);
   }
 
-  function reset(leader, heading, saved) {
+  function reset(leader, heading, saved, savedY) {
     yaw = heading;
     pitch = -0.12;
     height = velocity = 0;
@@ -87,10 +87,11 @@ export function createSplitScreenPartner(scene, astronaut, limbs, terrainHeight,
       position.set(leader.x + Math.cos(yaw) * 2.5 - Math.sin(yaw) * 1.5, 0,
         leader.z - Math.sin(yaw) * 2.5 - Math.cos(yaw) * 1.5);
     }
-    position.y = terrainHeight(position.x, position.z) + 1 + height;
+    if (Number.isFinite(savedY)) position.y = savedY;
+    position.y = groundForExplorer(position.x, position.z, Number.isFinite(savedY) ? position : null) + 1 + height;
     previous.copy(position);
     height = resolveMovement(position, previous, height, height);
-    position.y = terrainHeight(position.x, position.z) + 1 + height;
+    position.y = groundForExplorer(position.x, position.z, previous) + 1 + height;
     Object.assign(motionState, { flightHeight: height, flightVelocity: 0 });
     avatar.rotation.set(0, yaw, 0);
     aimCamera();
@@ -120,11 +121,11 @@ export function createSplitScreenPartner(scene, astronaut, limbs, terrainHeight,
       -10.875, 5.2 + jetpackLevel);
     const impactVelocity = velocity;
     height = Math.max(0, height + velocity * delta);
-    position.y = terrainHeight(position.x, position.z) + 1 + height;
+    position.y = groundForExplorer(position.x, position.z, previous) + 1 + height;
     const resolvedHeight = resolveMovement(position, previous, height, priorHeight);
     if (resolvedHeight !== height || height === 0) velocity = 0;
     height = resolvedHeight;
-    position.y = terrainHeight(position.x, position.z) + 1 + height;
+    position.y = groundForExplorer(position.x, position.z, previous) + 1 + height;
     avatar.rotation.y = yaw;
     motionState.jetpackBurn = THREE.MathUtils.damp(motionState.jetpackBurn, Number(Boolean(thrust)), thrust ? 18 : 10, delta);
     Object.assign(motionState, {

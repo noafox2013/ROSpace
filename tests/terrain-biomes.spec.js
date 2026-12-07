@@ -123,6 +123,7 @@ test('the northern ice biome has its own weather, salt and ground wildlife', asy
     ` });
   });
   await page.goto('http://127.0.0.1:5173/');
+  await page.waitForFunction(() => typeof window.auditBiomes === 'function', undefined, { polling: 100 });
   const result = await page.evaluate(() => window.auditBiomes());
   expect(result.reachedTooEarly).toBe(false);
   for (const { ice, rgb } of result.desert) {

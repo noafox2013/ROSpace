@@ -2,14 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSoundTextures } from '../src/sound-textures.js';
 
+const context = {
+  sampleRate: 8000,
+  createBuffer(channels, length) {
+    const samples = new Float32Array(length);
+    return { getChannelData: () => samples };
+  },
+};
+
 test('all material textures contain finite, bounded, distinct audio', () => {
-  const context = {
-    sampleRate: 8000,
-    createBuffer(channels, length) {
-      const samples = new Float32Array(length);
-      return { getChannelData: () => samples };
-    },
-  };
   const textures = createSoundTextures(context);
   assert.equal(textures.size, 8);
   const energies = [];

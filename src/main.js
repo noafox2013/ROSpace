@@ -6,6 +6,7 @@ import { createSplitScreenPartner, partnerKeys } from './split-screen.js';
 import { duneHeight } from './dunes.js';
 import { desertLandformHeight } from './desert-landforms.js';
 import { createCopperMines, COPPER_ORE_YIELD } from './copper-mines.js';
+import { createGoldCaves, GOLD_YIELD } from './gold-caves.js';
 import { createTerrainTileWindow, fadeSceneryMaterial, wrapSceneryCoordinate } from './scenery-streaming.js';
 import { createBuildingVisibility } from './building-visibility.js';
 import { createSandstorm } from './sandstorm.js';
@@ -19,7 +20,7 @@ const partnerTornadoFlight = createTornadoFlight();
 import { abandonedLocation, createAbandonedBuilding } from './abandoned-building.js';
 import { createServiceGarage, garageFloorClearance, garageGroundEdge, garageLocation } from './service-garage.js';
 import { createTruckClimb } from './truck-boarding.js';
-import { createTruckDrive, truckOverlapsBox } from './truck-driving.js';
+import { createTruckDrive, truckOverlapsBox, TRUCK_HALF_LENGTH, TRUCK_HALF_WIDTH } from './truck-driving.js';
 import { createTruckMiningLaser } from './truck-mining-laser.js';
 import { createTruckView, moveTruckLook, positionTruckCamera } from './truck-camera.js';
 import { createScanner } from './scanner.js';
@@ -169,7 +170,7 @@ const graveHint = document.querySelector('#grave-hint');
 const nameInputs = [...document.querySelectorAll('[data-player-name]')];
 const playerNameLabels = [...document.querySelectorAll('[data-player-name-label]')];
 let playerNames = ['Spieler 1', 'Spieler 2'];
-const personalItemKeys = ['stones', 'copper', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'wormHorns',
+const personalItemKeys = ['stones', 'copper', 'gold', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'wormHorns',
   'fuelTank', 'landingStrut', 'spacecraftRepaired'];
 const emptyPersonalItems = () => Object.fromEntries(personalItemKeys.map(key => [key, 0]));
 const graveItemKeys = ['cors', ...personalItemKeys.filter(key => key !== 'spacecraftRepaired')];
@@ -318,7 +319,7 @@ function saveGame() {
     const name = saveNameInput.value.trim().slice(0, 60) || 'Mein Spielstand';
     saveNameInput.value = name;
     const savedState = {};
-    for (const key of ['health', 'healthRecoveryDelay', 'fallDistance', 'score', 'cors', 'stones', 'copper', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'passKey', 'abandonedUnlocked', 'archiveActivated', 'archiveRead', 'fuelTank', 'landingStrut', 'treasureScanned', 'treasureExcavated', 'treasureOpened', 'spacecraftRepaired', 'truckCanister', 'truckBumper', 'truckRepaired', 'wormHorns', 'elapsed', 'flightHeight', 'flightVelocity',
+    for (const key of ['health', 'healthRecoveryDelay', 'fallDistance', 'score', 'cors', 'stones', 'copper', 'gold', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'passKey', 'abandonedUnlocked', 'archiveActivated', 'archiveRead', 'fuelTank', 'landingStrut', 'treasureScanned', 'treasureExcavated', 'treasureOpened', 'spacecraftRepaired', 'truckCanister', 'truckBumper', 'truckRepaired', 'wormHorns', 'elapsed', 'flightHeight', 'flightVelocity',
       'faceYaw', 'cameraOrbitYaw', 'cameraPitch', 'firstPerson', 'weaponMode']) savedState[key] = state[key];
     if (truckRide) Object.assign(savedState, truckRide.previousView);
     if (playerDeaths[0]) Object.assign(savedState, { health: 100, healthRecoveryDelay: 0,
@@ -342,10 +343,12 @@ function saveGame() {
       graves: playerGraves.snapshot(),
       dayElapsed: ((pausedAt ?? performance.now()) - dayStartedAt) / 1000,
       depletedCopperMines: copperMines.snapshot(),
+      depletedGoldVeins: caves.snapshot(),
       depletedIceCrystals: iceCrystals.snapshot(),
       truckPosition: truckDrive.snapshot(),
       spacecraftPosition: state.spacecraftRepaired ? spacecraft.parkedPosition() : undefined,
       partner: splitScreenEnabled ? snapshotPartnerPosition() : undefined,
+      partnerCaveY: splitScreenEnabled && caves.inside(splitScreenPartner.avatar.position) ? splitScreenPartner.avatar.position.y : undefined,
       partnerFirstPerson: splitScreenPartner.firstPerson,
       partnerWeaponMode,
       partnerVehicles: partnerVehicles?.snapshot(),
@@ -382,11 +385,12 @@ function loadGame() {
     playerGraves.restore(saved.graves);
     saveSlot.value = String(selectedSlot);
     saveNameInput.value = typeof saved.name === 'string' ? saved.name.slice(0, 60) : 'Mein Spielstand';
-    for (const key of ['health', 'healthRecoveryDelay', 'fallDistance', 'score', 'cors', 'stones', 'copper', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'passKey', 'abandonedUnlocked', 'archiveActivated', 'archiveRead', 'fuelTank', 'landingStrut', 'treasureScanned', 'treasureExcavated', 'treasureOpened', 'spacecraftRepaired', 'truckCanister', 'truckBumper', 'truckRepaired', 'wormHorns', 'elapsed', 'flightHeight', 'flightVelocity',
+    for (const key of ['health', 'healthRecoveryDelay', 'fallDistance', 'score', 'cors', 'stones', 'copper', 'gold', 'salt', 'crystals', 'blueCrystals', 'laserLevel', 'jetpackLevel', 'scannerLevel', 'passKey', 'abandonedUnlocked', 'archiveActivated', 'archiveRead', 'fuelTank', 'landingStrut', 'treasureScanned', 'treasureExcavated', 'treasureOpened', 'spacecraftRepaired', 'truckCanister', 'truckBumper', 'truckRepaired', 'wormHorns', 'elapsed', 'flightHeight', 'flightVelocity',
       'faceYaw', 'cameraOrbitYaw', 'cameraPitch']) {
       if (Number.isFinite(saved.state[key])) state[key] = saved.state[key];
     }
     state.copper = Math.max(0, Math.floor(state.copper));
+    state.gold = Math.max(0, Math.floor(state.gold));
     state.salt = Math.max(0, Math.floor(state.salt));
     state.blueCrystals = Math.floor(THREE.MathUtils.clamp(state.blueCrystals, 0, state.crystals));
     // Preserve currency earned before the name changed to Cors.
@@ -456,7 +460,7 @@ function loadGame() {
       ship.position.copy(garage.entrance);
       state.flightHeight = state.flightVelocity = 0;
     }
-    setSplitScreen(Array.isArray(saved.partner) && saved.partner.length === 4 && saved.partner.every(Number.isFinite), saved.partner);
+    setSplitScreen(Array.isArray(saved.partner) && saved.partner.length === 4 && saved.partner.every(Number.isFinite), saved.partner, saved.partnerCaveY);
     splitScreenPartner.setFirstPerson(saved.partnerFirstPerson === true);
     partnerWeaponMode = saved.partnerWeaponMode === 'shots' ? 'shots' : 'beam';
     partnerVehicles?.restore({
@@ -493,6 +497,7 @@ function loadGame() {
     }
     updatePartnerRocks();
     copperMines.restore(saved.depletedCopperMines);
+    caves.restore(saved.depletedGoldVeins);
     iceCrystals.restore(saved.depletedIceCrystals);
     updateInventoryResources();
     document.querySelector('#app').classList.toggle('is-first-person', state.firstPerson);
@@ -524,6 +529,7 @@ const state = {
   cors: 0,
   stones: 0,
   copper: 0,
+  gold: 0,
   salt: 0,
   crystals: 0,
   blueCrystals: 0,
@@ -1431,7 +1437,7 @@ const truckBuildingObstacles = wormBuildingBounds.slice(0, -1).map(bounds => ({
 const truckSpacecraftBounds = new THREE.Box3();
 const truckRockBounds = new THREE.Box3();
 const sandworm = createSandworm(terrainHeight, () => { if (curseMessage.showOnce(curseWarningText)) audio.play('message'); },
-  wormBuildingBounds, position => !isInIceBiome(position));
+  wormBuildingBounds, position => !isInIceBiome(position), position => audio.play('wormHurt', 2.1, position));
 world.add(sandworm.object);
 
 const rustDark = new THREE.Color(0x623727);
@@ -1449,11 +1455,65 @@ const terrainTileSegments = 128;
 const truckDrive = createTruckDrive(garage.truckHome, footprintGroundHeight);
 const terrainTiles = [];
 const terrainTileRadius = 3;
+const caves = createGoldCaves(world, terrainHeight, footprintGroundHeight, (x, z) =>
+  [baseLocation, abandonedLocation, spacecraftLocation, partnerSpacecraftLocation, garageLocation,
+    partnerGarageLocation, watchtowerLocation, treasureLocation].every(site => Math.hypot(x - site.x, z - site.z) > 65),
+  { material: materials.ground, appearance: terrainSurfaceAppearance });
+
+function cutCaveEntrances(tile, centerX, centerZ) {
+  const left = centerX - terrainTileSize / 2, front = centerZ - terrainTileSize / 2;
+  const openings = caves.openings(left, front, left + terrainTileSize, front + terrainTileSize);
+  const original = tile.userData.terrainIndex;
+  const spacing = terrainTileSize / terrainTileSegments;
+  const holes = openings.filter(hole => hole.minX < left + terrainTileSize && hole.maxX > left
+    && hole.minZ < front + terrainTileSize && hole.maxZ > front);
+  if (!holes.length) {
+    tile.geometry.setIndex(original);
+    return;
+  }
+  const indices = [];
+  for (let row = 0; row < terrainTileSegments; row++) for (let col = 0; col < terrainTileSegments; col++) {
+    const x = left + (col + 0.5) * spacing, z = front + (row + 0.5) * spacing;
+    if (holes.some(hole => x > hole.minX && x < hole.maxX && z > hole.minZ && z < hole.maxZ)) continue;
+    const start = 6 * (row * terrainTileSegments + col);
+    for (let i = start; i < start + 6; i++) indices.push(original.array[i]);
+  }
+  tile.geometry.setIndex(indices);
+}
+
+function terrainSurfaceAppearance(color, worldX, worldZ, height) {
+  const wash = erosionMask(worldX, worldZ);
+  color.copy(rustBase);
+  const mineralNoise = smoothNoise(worldX * 0.075 + 18, worldZ * 0.075 - 4);
+  const surfaceNoise = smoothNoise(worldX * 0.23, worldZ * 0.23);
+  const saltPatch = smoothNoise(worldX * 0.032 - 8, worldZ * 0.032 + 31);
+  const ironBand = Math.abs(Math.sin(worldX * 0.027 + worldZ * 0.019 + fbm(worldX * 0.18, worldZ * 0.18) * 1.8));
+  const grit = smoothNoise(worldX * 1.35 + 7, worldZ * 1.35 - 19);
+  const mica = smoothNoise(worldX * 0.68 - 23, worldZ * 0.68 + 41);
+  color.lerp(height > 0.35 ? ochre : rustLight, THREE.MathUtils.clamp((height + 1.2) / 5.2, 0, 0.26));
+  color.lerp(rustDark, THREE.MathUtils.clamp((surfaceNoise - 0.3) * 0.55, 0, 0.34));
+  color.lerp(paleDust, THREE.MathUtils.clamp((mineralNoise - 0.54) * 0.44, 0, 0.2));
+  color.lerp(paleClay, THREE.MathUtils.clamp((saltPatch - 0.72) * 0.36, 0, 0.12));
+  color.lerp(washDark, wash * 0.12 + THREE.MathUtils.clamp((ironBand - 0.78) * 0.16, 0, 0.08));
+  color.lerp(rustDark, THREE.MathUtils.clamp((grit - 0.82) * 0.28, 0, 0.08));
+  color.lerp(paleClay, THREE.MathUtils.clamp((mica - 0.86) * 0.18, 0, 0.05));
+  const ice = iceCoverageAt(worldX, worldZ);
+  let surfaceIce = ice;
+  if (ice > 0) {
+    const drifts = smoothNoise(worldX * 0.042 + 51, worldZ * 0.033 - 12);
+    surfaceIce += ice * (1 - ice) * (drifts * 2 - 1);
+    const snowCover = THREE.MathUtils.smoothstep(mineralNoise - wash * 0.24, 0.14, 0.7);
+    const frost = regionalColor.copy(glacierIce).lerp(snow, snowCover).multiplyScalar(0.9 + surfaceNoise * 0.14);
+    color.lerp(frost, surfaceIce);
+  }
+  return surfaceIce;
+}
 
 function updateTerrainTileGeometry(tile, centerX, centerZ) {
   const positions = tile.geometry.attributes.position;
   const colors = tile.geometry.attributes.color;
   const iceCoverages = tile.geometry.attributes.iceCoverage;
+  const color = new THREE.Color();
 
   for (let i = 0; i < positions.count; i += 1) {
     const x = positions.getX(i);
@@ -1468,32 +1528,9 @@ function updateTerrainTileGeometry(tile, centerX, centerZ) {
     const abandonedClearance = 0.16 * (1 - THREE.MathUtils.smoothstep(abandonedEdge, 1, 1.25));
     const garageClearance = Math.max(garageFloorClearance(worldX, worldZ), garageFloorClearance(worldX, worldZ, partnerGarageLocation));
     const height = terrainHeight(worldX, worldZ) - Math.max(floorClearance, abandonedClearance, garageClearance);
-    const wash = erosionMask(worldX, worldZ);
     positions.setY(i, height);
 
-    const color = rustBase.clone();
-    const mineralNoise = smoothNoise(worldX * 0.075 + 18, worldZ * 0.075 - 4);
-    const surfaceNoise = smoothNoise(worldX * 0.23, worldZ * 0.23);
-    const saltPatch = smoothNoise(worldX * 0.032 - 8, worldZ * 0.032 + 31);
-    const ironBand = Math.abs(Math.sin(worldX * 0.027 + worldZ * 0.019 + fbm(worldX * 0.18, worldZ * 0.18) * 1.8));
-    const grit = smoothNoise(worldX * 1.35 + 7, worldZ * 1.35 - 19);
-    const mica = smoothNoise(worldX * 0.68 - 23, worldZ * 0.68 + 41);
-    color.lerp(height > 0.35 ? ochre : rustLight, THREE.MathUtils.clamp((height + 1.2) / 5.2, 0, 0.26));
-    color.lerp(rustDark, THREE.MathUtils.clamp((surfaceNoise - 0.3) * 0.55, 0, 0.34));
-    color.lerp(paleDust, THREE.MathUtils.clamp((mineralNoise - 0.54) * 0.44, 0, 0.2));
-    color.lerp(paleClay, THREE.MathUtils.clamp((saltPatch - 0.72) * 0.36, 0, 0.12));
-    color.lerp(washDark, wash * 0.12 + THREE.MathUtils.clamp((ironBand - 0.78) * 0.16, 0, 0.08));
-    color.lerp(rustDark, THREE.MathUtils.clamp((grit - 0.82) * 0.28, 0, 0.08));
-    color.lerp(paleClay, THREE.MathUtils.clamp((mica - 0.86) * 0.18, 0, 0.05));
-    const ice = iceCoverageAt(worldX, worldZ);
-    let surfaceIce = ice;
-    if (ice > 0) {
-      const drifts = smoothNoise(worldX * 0.042 + 51, worldZ * 0.033 - 12);
-      surfaceIce += ice * (1 - ice) * (drifts * 2 - 1);
-      const snowCover = THREE.MathUtils.smoothstep(mineralNoise - wash * 0.24, 0.14, 0.7);
-      const frost = regionalColor.copy(glacierIce).lerp(snow, snowCover).multiplyScalar(0.9 + surfaceNoise * 0.14);
-      color.lerp(frost, surfaceIce);
-    }
+    const surfaceIce = terrainSurfaceAppearance(color, worldX, worldZ, height);
     iceCoverages.setX(i, surfaceIce);
     colors.setXYZ(i, color.r, color.g, color.b);
   }
@@ -1501,6 +1538,7 @@ function updateTerrainTileGeometry(tile, centerX, centerZ) {
   positions.needsUpdate = true;
   colors.needsUpdate = true;
   iceCoverages.needsUpdate = true;
+  cutCaveEntrances(tile, centerX, centerZ);
   tile.geometry.computeVertexNormals();
   tile.geometry.computeBoundingBox();
   tile.geometry.computeBoundingSphere();
@@ -1514,6 +1552,7 @@ function createTerrainTile() {
   geometry.setAttribute('iceCoverage', new THREE.Float32BufferAttribute(new Float32Array(geometry.attributes.position.count), 1));
 
   const tile = new THREE.Mesh(geometry, materials.ground);
+  tile.userData.terrainIndex = geometry.index;
   // Blend terrain before dust and other transparent effects; keep ground depth.
   tile.renderOrder = -1;
   tile.receiveShadow = true;
@@ -1527,7 +1566,9 @@ for (let i = 0; i < (terrainTileRadius * 2 + 1) ** 2; i++) createTerrainTile();
 const updateTerrainWindow = createTerrainTileWindow(terrainTiles, terrainTileSize, terrainTileRadius, updateTerrainTileGeometry, createTerrainTile);
 
 function updateTerrainAroundPlayer(budget) {
-  updateTerrainWindow(ship.position.x, ship.position.z, budget, partnerWorldPosition());
+  const partner = partnerWorldPosition();
+  caves.update(ship.position, partner);
+  updateTerrainWindow(ship.position.x, ship.position.z, budget, partner);
 }
 
 const dustGeometry = new THREE.BufferGeometry();
@@ -1978,7 +2019,7 @@ const copperMines = createCopperMines(world, footprintGroundHeight, (x, z) =>
     .every(site => Math.hypot(x - site.x, z - site.z) > 28));
 const iceCrystals = createIceCrystals(world, terrainHeight,
   (x, z) => iceCoverageAt(x, z) >= 0.72, createCrystalGeometry);
-const miningTargets = () => [...rocks, ...partnerRocks, ...copperMines.deposits(), ...iceCrystals.deposits()];
+const miningTargets = () => [...rocks, ...partnerRocks, ...copperMines.deposits(), ...iceCrystals.deposits(), ...caves.deposits()];
 for (let i = 0; i < 150; i += 1) {
   const side = i % 2 === 0 ? -1 : 1;
   const x = side * THREE.MathUtils.randFloat(4.6, 40);
@@ -2210,7 +2251,7 @@ function getStoneInventoryImage(kind = 'stone') {
   previewRenderer.toneMappingExposure = renderer.toneMappingExposure;
   const previewScene = new THREE.Scene();
   const sources = {
-    copper: copperMines.preview, salt: iceCrystals.preview, 'blue-crystal': blueCrystalGroups[0].members[0],
+    copper: copperMines.preview, gold: caves.preview, salt: iceCrystals.preview, 'blue-crystal': blueCrystalGroups[0].members[0],
     crystal: crystals[0], stone: rocks[2],
   };
   const previewRock = sources[kind].clone();
@@ -2317,7 +2358,9 @@ function findWeaponSurfaceHit(origin, direction, distance, ignore = null, shoote
   sandworm.object.updateWorldMatrix(true, true);
   planetaryBase.group.updateWorldMatrix(true, true);
   const wormTargets = sandworm.getLaserTargets();
-  const hit = rockImpactRay.intersectObjects([...targets.filter(rock => rock.visible), ...activeTerrain, ...mountains, ...buildingAndTruck.filter(object => object !== ignore), ...(state.treasureExcavated?[spaceTreasure.body]:[]), ...wormTargets], true)[0];
+  const caveSurfaces = caves.surfaces();
+  for (const surface of caveSurfaces) surface.updateWorldMatrix(true, true);
+  const hit = rockImpactRay.intersectObjects([...targets.filter(rock => rock.visible), ...activeTerrain, ...caveSurfaces, ...mountains, ...buildingAndTruck.filter(object => object !== ignore), ...(state.treasureExcavated?[spaceTreasure.body]:[]), ...wormTargets], true)[0];
   if (shooter && isSplitScreenActive()) {
     const target = shooter === state ? partnerVitals : state;
     const occupied = target === state ? truckRide || aboardSpacecraft : partnerVehicles?.mode;
@@ -2681,10 +2724,11 @@ const primaryLight = createExplorerLight();
 const chestFlashlightBeam = primaryLight.beam;
 const flashlightForward = new THREE.Vector3();
 
-function updateExplorerLight({ beam, spill }, lamp, lens, yaw, brightness) {
+function updateExplorerLight({ beam, spill }, lamp, lens, yaw, brightness, underground = false) {
   beam.intensity = brightness * 500;
   beam.castShadow = brightness > 0;
-  spill.intensity = brightness * 2.5;
+  spill.intensity = brightness * (underground ? 23 : 2.5);
+  spill.distance = underground ? 6 : 2.5;
   lens.emissiveIntensity = brightness * 2.5;
   if (brightness === 0) return;
   lamp.localToWorld(beam.position.set(0, 0, 0.09));
@@ -2699,12 +2743,16 @@ function updateExplorerLight({ beam, spill }, lamp, lens, yaw, brightness) {
 function updateChestFlashlight() {
   const darkness = skyDome.material.uniforms.nightStrength.value;
   const brightness = state.running ? THREE.MathUtils.smoothstep(darkness, 0.1, 0.7) : 0;
-  updateExplorerLight(primaryLight, chestFlashlight, flashlightLensMaterial, state.faceYaw,
-    isInsideBaseBuilding() ? 0 : brightness);
+  const underground = state.running && caves.inside(ship.position);
+  const yaw = underground && !state.firstPerson && isPlayerStandingStill() ? state.cameraOrbitYaw : state.faceYaw;
+  updateExplorerLight(primaryLight, chestFlashlight, flashlightLensMaterial, yaw,
+    isInsideBaseBuilding() ? 0 : underground ? 1 : brightness, underground);
   if (partnerLight) {
     const { position, rotation } = splitScreenPartner.avatar;
     const active = isSplitScreenActive() && !partnerVehicles?.mode && !isInsideBaseBuilding(position);
-    updateExplorerLight(partnerLight, partnerFlashlight, partnerLensMaterial, rotation.y, active ? brightness : 0);
+    const underground = active && caves.inside(position);
+    updateExplorerLight(partnerLight, partnerFlashlight, partnerLensMaterial, rotation.y,
+      underground ? 1 : active ? brightness : 0, underground);
   }
 }
 
@@ -3329,7 +3377,7 @@ function placePlayerAtSpacecraft() {
 }
 placePlayerAtSpacecraft();
 scene.add(ship);
-const splitScreenPartner = createSplitScreenPartner(scene, ship, limbRig, terrainHeight, resolvePartnerMovement, handLaser);
+const splitScreenPartner = createSplitScreenPartner(scene, ship, limbRig, terrainHeight, resolvePartnerMovement, handLaser, caves.groundForExplorer);
 const clonePartnerNode = splitScreenPartner.cloneNode;
 const clothPaint = [suitFabric.shell, suitFabric.panel, suitFabric.reinforcement];
 const astronautCustomizer = createAstronautCustomizer({ inventories: inventoryWindows, renderer, environment: scene.environment,
@@ -3540,6 +3588,7 @@ function updateInventoryWindow(view) {
   for (const [kind, count, label] of [
     ['stone', items.stones, 'Stein'],
     ['copper', items.copper, 'Kupfer'],
+    ['gold', items.gold, 'Gold'],
     ['salt', items.salt, 'Salz'],
     ['crystal', items.crystals - items.blueCrystals, 'Violetter Kristall'],
     ['blue-crystal', items.blueCrystals, 'Blauer Kristall'],
@@ -3555,7 +3604,7 @@ function updateInventoryWindow(view) {
     }
     slot.querySelector('small').textContent = count > 0 ? `${count} Stück` : 'Noch nicht gesammelt';
   }
-  elements['inventory-total'].textContent = `${items.stones + items.copper + items.salt + items.crystals} gesammelt`;
+  elements['inventory-total'].textContent = `${items.stones + items.copper + items.gold + items.salt + items.crystals} gesammelt`;
   updateResourceTransfer(view);
 }
 
@@ -3625,6 +3674,9 @@ function damageRock(rock, amount, effectsAudio = audio, progress = primaryRockPr
     if (rock.userData.iceId) {
       if (!iceCrystals.mine(rock)) return;
       items.salt += SALT_YIELD;
+    } else if (rock.userData.goldId) {
+      if (!caves.mine(rock)) return;
+      items.gold += GOLD_YIELD;
     } else if (rock.userData.isCrystal) {
       items.crystals += rock.userData.isBlueCrystal ? 1 : 3;
       if (rock.userData.isBlueCrystal) items.blueCrystals += 1;
@@ -3644,7 +3696,8 @@ function updateRockProgress(progress, view, offset, width, baseRate, active, las
   element.hidden = !active || !rock?.visible || performance.now() - hitTime > 1000;
   if (element.hidden) return;
   element.querySelector('span').textContent = rock.userData.iceId ? 'Eiskristall abbauen'
-    : rock.userData.copperId ? 'Kupfer abbauen' : rock.userData.isCrystal ? 'Kristall abbauen' : 'Stein zerstören';
+    : rock.userData.goldId ? 'Gold abbauen' : rock.userData.copperId ? 'Kupfer abbauen'
+      : rock.userData.isCrystal ? 'Kristall abbauen' : 'Stein zerstören';
   rock.updateWorldMatrix(true, true);
   rockProgressBounds.setFromObject(rock);
   rockProgressBounds.getCenter(rockProgressPosition);
@@ -3689,7 +3742,7 @@ function shatterRock(rock, impactPosition, effectsAudio = audio) {
 
     fragment.position.set(
       impactPosition.x + THREE.MathUtils.randFloatSpread(baseRadius * 0.45),
-      terrainHeight(impactPosition.x, impactPosition.z) + THREE.MathUtils.randFloat(0.18, isSmallCrystal ? 0.9 : isCrystal ? 2.8 : 0.58),
+      caves.groundForExplorer(impactPosition.x, impactPosition.z, impactPosition) + THREE.MathUtils.randFloat(0.18, isSmallCrystal ? 0.9 : isCrystal ? 2.8 : 0.58),
       impactPosition.z + THREE.MathUtils.randFloatSpread(baseRadius * 0.45),
     );
     fragment.rotation.set(THREE.MathUtils.randFloat(0, Math.PI), THREE.MathUtils.randFloat(0, Math.PI), THREE.MathUtils.randFloat(0, Math.PI));
@@ -3710,7 +3763,7 @@ function shatterRock(rock, impactPosition, effectsAudio = audio) {
     );
   }
 
-  if (isIceCrystal) return;
+  if (isIceCrystal || rock.userData.goldId) return;
   if (rock.userData.copperId) {
     copperMines.mine(rock);
   } else if (rock.userData.isBlueCrystal) {
@@ -3784,7 +3837,8 @@ function updateRockFragments(delta) {
 
     fragment.updateMatrix();
     const support = fragment.userData.stoneDebris ? Math.max(0.015,stoneSupportHeight(fragment.geometry,fragment.matrix)-0.015) : 0.08;
-    const groundY = footprintGroundHeight(fragment.position.x, fragment.position.z) + support;
+    const { x, z } = fragment.position;
+    const groundY = (caves.inside(fragment.position) ? caves.groundForExplorer(x, z, fragment.position) : footprintGroundHeight(x, z)) + support;
     if (fragment.position.y < groundY) {
       fragment.position.y = groundY;
       fragment.userData.velocity.y = Math.abs(fragment.userData.velocity.y) < 0.45 ? 0 : fragment.userData.velocity.y * -0.24;
@@ -4083,7 +4137,9 @@ function emitFootprint(position, yaw, side) {
   footprintIndex = (footprintIndex + 1) % footprintPool.length;
   const ice = iceCoverageAt(position.x, position.z);
 
-  footprint.position.set(position.x, terrainHeight(position.x, position.z) + 0.028, position.z);
+  const groundHeight = caves.inside(ship.position)
+    ? (x, z) => caves.groundForExplorer(x, z, ship.position) : footprintGroundHeight;
+  footprint.position.set(position.x, groundHeight(position.x, position.z) + 0.028, position.z);
   footprint.rotation.set(0, yaw, 0);
   footprint.userData.strength = 0.62 + Math.random() * 0.1;
   footprint.visible = true;
@@ -4105,7 +4161,7 @@ function emitFootprint(position, yaw, side) {
       const z = vertices.getZ(i);
       const worldX = position.x + x * Math.cos(angle) + z * Math.sin(angle);
       const worldZ = position.z - x * Math.sin(angle) + z * Math.cos(angle);
-      vertices.setY(i, footprintGroundHeight(worldX, worldZ) + 0.025 - footprint.position.y);
+      vertices.setY(i, groundHeight(worldX, worldZ) + 0.025 - footprint.position.y);
     }
     vertices.needsUpdate = true;
     mark.geometry.computeBoundingSphere();
@@ -4122,7 +4178,7 @@ function emitFootDust(position, movementAmount) {
     const spread = 0.1 + movementAmount * 0.14;
     puff.position.set(
       position.x + THREE.MathUtils.randFloatSpread(spread),
-      terrainHeight(position.x, position.z) + THREE.MathUtils.randFloat(0.08, 0.2),
+      caves.groundForExplorer(position.x, position.z, ship.position) + THREE.MathUtils.randFloat(0.08, 0.2),
       position.z + THREE.MathUtils.randFloatSpread(spread),
     );
     puff.scale.setScalar(0.075 + movementAmount * 0.04);
@@ -4257,8 +4313,10 @@ function resetGame() {
   state.crystals = 0;
   state.blueCrystals = 0;
   state.copper = 0;
+  state.gold = 0;
   state.salt = 0;
   copperMines.restore();
+  caves.restore();
   iceCrystals.restore();
   state.laserLevel = 0;
   state.jetpackLevel = 0;
@@ -4364,7 +4422,8 @@ function beginPlayerDeath(owner) {
     if (items[key] > 0) carried[key] = items[key];
     items[key] = 0;
   }
-  playerGraves.add(owner, position.x, position.z, carried, !playerGraves.holdsEquipment(owner));
+  const caveGround = caves.inside(position) ? caves.groundForExplorer(position.x, position.z, position) : undefined;
+  playerGraves.add(owner, position.x, position.z, carried, !playerGraves.holdsEquipment(owner), caveGround);
   items.health = 0;
   const { buy, sell } = tradingWindows[owner];
   sell.close();
@@ -4417,7 +4476,7 @@ function updatePlayerDeaths(delta) {
     death.elapsed += delta;
     const fall = THREE.MathUtils.smoothstep(death.elapsed, 0, 0.85);
     avatar.position.copy(position);
-    avatar.position.y = THREE.MathUtils.lerp(position.y, terrainHeight(position.x, position.z) + 0.43, fall);
+    avatar.position.y = THREE.MathUtils.lerp(position.y, caves.groundForExplorer(position.x, position.z, position) + 0.43, fall);
     avatar.rotation.set(Math.sin(fall * Math.PI) * 0.22, yaw, -fall * Math.PI / 2, 'YXZ');
     view.position.set(position.x + Math.cos(yaw) * 3.2 - Math.sin(yaw) * 4,
       avatar.position.y + 2.1, position.z - Math.sin(yaw) * 3.2 - Math.cos(yaw) * 4);
@@ -4589,6 +4648,7 @@ const spacecraftCameraTarget = new THREE.Vector3();
 const jetpackCameraTarget = new THREE.Vector3();
 
 function preventCameraWallClipping(obstacles = buildingAndTruck, view = camera, position = ship.position) {
+  if (caves.inside(position)) obstacles = [...obstacles, ...caves.surfaces()];
   buildingCameraOrigin.copy(position).y += 1.25;
   buildingCameraDirection.subVectors(view.position, buildingCameraOrigin);
   const distance = buildingCameraDirection.length();
@@ -4704,7 +4764,7 @@ function setDefaultCameraPerspective() {
   camera.position.z = THREE.MathUtils.lerp(camera.position.z, lowerAnchorZ - Math.cos(state.faceYaw) * jetpackDistance, underJetpack);
   camera.position.y = Math.max(
     targetHeight - Math.sin(viewPitch) * orbitRadius,
-    terrainHeight(camera.position.x, camera.position.z) + 0.35,
+    caves.groundForExplorer(camera.position.x, camera.position.z, ship.position) + 0.35,
   );
   if (watchtower.inside(ship.position)) watchtower.positionCamera(ship.position,cameraYaw,camera.position);
   else if (inBase) positionBaseCamera(ship.position, cameraYaw, camera.position);
@@ -4918,7 +4978,7 @@ function recycleGroundObjectAroundPlayer(object, yOffset, range, origin = ship.p
 }
 
 const rockCollisionBounds = new THREE.Box3();
-function resolveRockCollisions(position = ship.position, flightHeight = state.flightHeight) {
+function resolveRockCollisions(position = ship.position, flightHeight = state.flightHeight, previous = position) {
   const playerRadius = 0.38;
   // Repeat once so neighboring rocks cannot push the player into each other.
   for (let pass = 0; pass < 2; pass += 1) {
@@ -4929,7 +4989,7 @@ function resolveRockCollisions(position = ship.position, flightHeight = state.fl
           || Math.abs(position.z - rock.position.z) > reach) continue;
       rock.updateWorldMatrix(true, true);
       rockCollisionBounds.setFromObject(rock);
-      const feetY = terrainHeight(position.x, position.z) + flightHeight;
+      const feetY = caves.groundForExplorer(position.x, position.z, previous) + flightHeight;
       if (feetY > rockCollisionBounds.max.y + 0.05 || feetY + 2.2 < rockCollisionBounds.min.y) continue;
       const closestX = THREE.MathUtils.clamp(position.x, rockCollisionBounds.min.x, rockCollisionBounds.max.x);
       const closestZ = THREE.MathUtils.clamp(position.z, rockCollisionBounds.min.z, rockCollisionBounds.max.z);
@@ -5189,7 +5249,7 @@ function updateAstronautPose(delta, movementAmount, movementDirection, sprintAmo
   const sampleGround = groundedAmount > 0.4 && !watchtowerGrounded && sampleTerrain;
   const groundScale = ship.scale.y;
   const directionX = Math.sin(state.faceYaw), directionZ = Math.cos(state.faceYaw);
-  const groundHeight = sampleGround ? terrainHeight(ship.position.x, ship.position.z) : 0;
+  const groundHeight = sampleGround ? caves.groundForExplorer(ship.position.x, ship.position.z, ship.position) : 0;
   const poses = limbRig.map(rig => {
     const { base, side } = rig;
     const legPhase = phase + (side < 0 ? 0 : Math.PI);
@@ -5206,8 +5266,8 @@ function updateAstronautPose(delta, movementAmount, movementDirection, sprintAmo
     if (sampleGround) {
       const x = ship.position.x + (foot.x * directionZ + foot.z * directionX) * groundScale;
       const z = ship.position.z + (foot.z * directionZ - foot.x * directionX) * groundScale;
-      const toe = terrainHeight(x + directionX * 0.15, z + directionZ * 0.15);
-      const heel = terrainHeight(x - directionX * 0.15, z - directionZ * 0.15);
+      const toe = caves.groundForExplorer(x + directionX * 0.15, z + directionZ * 0.15, ship.position);
+      const heel = caves.groundForExplorer(x - directionX * 0.15, z - directionZ * 0.15, ship.position);
       foot.y += THREE.MathUtils.clamp(((toe + heel) * 0.5 - groundHeight) / groundScale, -0.16, 0.18);
       groundPitch = THREE.MathUtils.clamp(Math.atan2(heel - toe, 0.3), -0.30, 0.30);
     }
@@ -5380,7 +5440,7 @@ function updateGame(delta) {
   const previousFlightHeight = state.flightHeight;
   watchtowerGrounded = !state.jetpackActive && watchtower.supports(ship.position);
   previousSpacecraftPosition.copy(ship.position);
-  const shelteredFromStorm = aboardSpacecraft || primaryRidingLift() || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
+  const shelteredFromStorm = aboardSpacecraft || primaryRidingLift() || caves.inside(ship.position) || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
     || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9);
   const tornadoActive = tornadoFlight.update(delta, state, ship.position, sandstorm.getTornadoes(),
     shelteredFromStorm || isInIceBiome(ship.position));
@@ -5411,9 +5471,14 @@ function updateGame(delta) {
   ship.position.x += moveX * movementScale * delta;
   ship.position.z += moveZ * movementScale * delta;
   // Resolve contact after flight movement, using the explorer's current height.
-  ship.position.y = terrainHeight(ship.position.x, ship.position.z) + playerGroundOffset + state.flightHeight;
+  if (!aboardSpacecraft) {
+    const height = caves.constrain(ship.position, previousSpacecraftPosition, state.flightHeight);
+    if (height < state.flightHeight) state.flightVelocity = Math.min(0, state.flightVelocity);
+    state.flightHeight = height;
+  }
+  ship.position.y = caves.groundForExplorer(ship.position.x, ship.position.z, previousSpacecraftPosition) + playerGroundOffset + state.flightHeight;
   state.hurtCooldown = Math.max(0, state.hurtCooldown - delta);
-  const shelteredFromWorm = aboardSpacecraft || primaryRidingLift() || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
+  const shelteredFromWorm = aboardSpacecraft || primaryRidingLift() || caves.inside(ship.position) || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
     || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9);
   const wormContact = updateWorldSandworm(delta, shelteredFromWorm);
   if (applyWormContact(wormContact)) return;
@@ -5473,7 +5538,7 @@ function updateGame(delta) {
   const weightSettle = THREE.MathUtils.lerp(Math.max(0, -Math.cos(state.runCycle * 2)) * 0.026,
     Math.max(0, contactWave) * 0.022, jogBlend) * groundedMovement;
   const gaitSway = Math.sin(state.runCycle) * groundedMovement * 0.04;
-  ship.position.y = terrainHeight(ship.position.x, ship.position.z) + playerGroundOffset + state.flightHeight + stepBob - weightSettle;
+  ship.position.y = caves.groundForExplorer(ship.position.x, ship.position.z, previousSpacecraftPosition) + playerGroundOffset + state.flightHeight + stepBob - weightSettle;
   ship.rotation.y = state.faceYaw;
   applyAstronautLean(weightSettle, gaitSway);
   if (seatedBench) {
@@ -5663,7 +5728,7 @@ function syncSplitScreenLayout() {
   updatePartnerGrass();
 }
 
-function setSplitScreen(enabled, saved) {
+function setSplitScreen(enabled, saved, savedY) {
   splitScreenEnabled = splitScreenToggle.checked = enabled;
   for (const code of partnerKeys) activeKeys.delete(code.toLowerCase());
   if (!enabled && partnerVehicles?.mode) {
@@ -5677,7 +5742,7 @@ function setSplitScreen(enabled, saved) {
     partnerAudio ??= createGameAudio({ explorerOnly: true });
     partnerAudio.setMuted(!soundToggle.checked);
     partnerAudio.unlock();
-    splitScreenPartner.reset(ship.position, state.faceYaw, saved);
+    splitScreenPartner.reset(ship.position, state.faceYaw, saved, savedY);
     partnerPose.motion = createAstronautMotion();
   }
   syncSplitScreenLayout();
@@ -5795,7 +5860,7 @@ function updatePartnerVehicle(delta) {
 }
 
 function resolvePartnerMovement(position, previous, flightHeight, previousFlightHeight) {
-  resolveRockCollisions(position, flightHeight);
+  resolveRockCollisions(position, flightHeight, previous);
   let height = planetaryBase.resolve(position, flightHeight, previousFlightHeight);
   height = abandonedBuilding.resolve(position, height, previousFlightHeight, state.abandonedUnlocked >= 1);
   height = garage.resolve(position, height, previous);
@@ -5805,7 +5870,7 @@ function resolvePartnerMovement(position, previous, flightHeight, previousFlight
     height = partnerVehicles.garage.resolve(position, height, previous);
     height = partnerVehicles.spacecraft.resolve(position, height, previous);
   }
-  return height;
+  return caves.constrain(position, previous, height);
 }
 
 function applyWormContact(contact) {
@@ -5901,7 +5966,7 @@ function updateSplitScreenPartner(delta) {
   const { position } = avatar;
   const indoors = isInsideBaseBuilding(position) || watchtower.inside(position) || garage.inside(position)
     || partnerVehicles?.garage.inside(position);
-  const sheltered = partnerOnLift || indoors
+  const sheltered = partnerOnLift || indoors || caves.inside(position)
     || (abandonedBuilding.inside(position) && position.y < abandonedLocation.ground + 6.9);
   if (partnerOnLift || partnerSeatedBench) {
     partnerTools.jetpack.release();
@@ -6137,7 +6202,7 @@ function scanSurroundings(partner = false) {
   const playerScanner = partner ? partnerScanner : scanner;
   const candidates = miningTargets().map(object => ({ object,
     kind: object.userData.iceId ? 'ice-crystal' : object.userData.isBlueCrystal ? 'blue-crystal' : object.userData.isCrystal ? 'crystal' : 'stone',
-    title: object.userData.iceId ? 'Eiskristall' : object.userData.copperId ? 'Kupfermine'
+    title: object.userData.iceId ? 'Eiskristall' : object.userData.goldId ? 'Goldader' : object.userData.copperId ? 'Kupfermine'
       : object.userData.isBlueCrystal ? 'Blauer Kristall' : object.userData.isCrystal ? 'Kristall' : 'Stein' }));
   candidates.push({ object: abandonedBuilding.group, kind: 'base', title: 'Verlassenes Gebäude' });
   candidates.push({ object: garage.group, kind: 'base', title: 'Garage' });
@@ -6367,7 +6432,7 @@ function animate() {
   const truckListenerInside = insideTruckCab && !truckRide.thirdPerson;
   audio.setCockpit(truckListenerInside
     || (aboardSpacecraft && !spacecraftThirdPerson && spacecraft.isCanopyClosed()));
-  const shelteredFromWeather = isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
+  const shelteredFromWeather = caves.inside(ship.position) || isInsideBaseBuilding() || watchtower.inside(ship.position) || garage.inside(ship.position)
     || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9);
   const worldDelta = state.running && !simulationPaused ? delta : 0;
   if (state.running) iceLobsters.update(worldDelta, ship.position, partnerWorldPosition());
@@ -6523,6 +6588,7 @@ window.addEventListener('blur', () => {
   activeKeys.clear();
 });
 function handleGameKeyDown(event) {
+  if (event.target?.closest?.('#trailer-button, #trailer-menu')) return;
   if (event.target?.matches?.('[data-player-name]')) return;
   if (event.code === 'Enter' && event.target?.closest?.('.trading-window[open]')) return;
   const targetInventory = event.target?.closest?.('.inventory-window[open]');
@@ -6806,6 +6872,25 @@ function startOrRestartRun(coop = false) {
 }
 startButton.addEventListener('click', () => startOrRestartRun());
 document.querySelector('#split-screen-start').addEventListener('click', () => startOrRestartRun(true));
+const trailerMenu = document.querySelector('#trailer-menu');
+const trailerVideo = document.querySelector('#gameplay-trailer');
+const trailerError = document.querySelector('#trailer-error');
+const trailerButton = document.querySelector('#trailer-button');
+trailerButton.addEventListener('click', () => {
+  trailerError.hidden = true;
+  if (!trailerVideo.getAttribute('src') || trailerVideo.error) {
+    trailerVideo.src = `${import.meta.env.BASE_URL}gameplay-trailer.mp4`;
+  }
+  trailerMenu.showModal();
+  trailerVideo.play().catch(() => {});
+});
+document.querySelector('#trailer-close').addEventListener('click', () => trailerMenu.close());
+trailerVideo.addEventListener('error', () => { trailerError.hidden = false; });
+trailerMenu.addEventListener('close', () => {
+  trailerVideo.pause();
+  trailerVideo.currentTime = 0;
+  trailerButton.focus();
+});
 
 resize();
 sandworm.reset(ship.position, state.faceYaw, state.crystals >= 5);
@@ -6951,7 +7036,7 @@ function findVehicleCallSpot(position, yaw, vehicle, truck) {
       if (otherPlayer && Math.hypot(x - otherPlayer.x, z - otherPlayer.z) < radius + 2) continue;
       const y = terrainHeight(x, z);
       const pose = { x, y: y - 0.3, z, yaw };
-      if (truckTouchesStructure(pose, halfWidth, halfLength, 8, vehicle)) continue;
+      if (vehicleOverlapsCaveMouth(pose, halfWidth, halfLength) || truckTouchesStructure(pose, halfWidth, halfLength, 8, vehicle)) continue;
       if (truckRockContacts(pose, halfWidth, halfLength, 0.45).next().value) continue;
       let low = y, high = y;
       for (const dx of [-halfWidth, halfWidth]) for (const dz of [-halfLength, halfLength]) {
@@ -7037,8 +7122,15 @@ function* truckRockContacts(pose, halfWidth, halfLength, minimumRadius = 0) {
   }
 }
 
+function vehicleOverlapsCaveMouth(pose, halfWidth = TRUCK_HALF_WIDTH, halfLength = TRUCK_HALF_LENGTH) {
+  const range = Math.hypot(halfWidth, halfLength);
+  return caves.openings(pose.x - range, pose.z - range, pose.x + range, pose.z + range).some(hole =>
+    truckOverlapsBox(pose, { x: (hole.minX + hole.maxX) / 2, z: (hole.minZ + hole.maxZ) / 2,
+      halfWidth: (hole.maxX - hole.minX) / 2, halfLength: (hole.maxZ - hole.minZ) / 2 }, halfWidth, halfLength));
+}
+
 function truckDriveBlocked(pose, ownTruck = garage.truck) {
-  if (truckTouchesStructure(pose, undefined, undefined, 6.1, ownTruck)) return true;
+  if (vehicleOverlapsCaveMouth(pose) || truckTouchesStructure(pose, undefined, undefined, 6.1, ownTruck)) return true;
   for (const rock of truckRockContacts(pose, undefined, undefined, 0.76)) {
     if (rock.userData.isCrystal) return true;
   }
@@ -7047,7 +7139,8 @@ function truckDriveBlocked(pose, ownTruck = garage.truck) {
 
 function truckExitBlocked(point, ownTruck = garage.truck) {
   const pose = { x: point.x, y: point.y - 1, z: point.z, yaw: 0 };
-  return truckTouchesStructure(pose, 0.43, 0.43, 2.05, ownTruck) || !truckRockContacts(pose, 0.43, 0.43, 0.76).next().done;
+  return vehicleOverlapsCaveMouth(pose, 0.43, 0.43) || truckTouchesStructure(pose, 0.43, 0.43, 2.05, ownTruck)
+    || !truckRockContacts(pose, 0.43, 0.43, 0.76).next().done;
 }
 
 function findTruckExit(vehicleGarage, drive) {

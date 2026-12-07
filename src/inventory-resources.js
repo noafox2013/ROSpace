@@ -1,6 +1,7 @@
 const resourceFields = {
   stone: 'stones',
   copper: 'copper',
+  gold: 'gold',
   salt: 'salt',
   crystal: 'crystals',
   'blue-crystal': 'crystals',

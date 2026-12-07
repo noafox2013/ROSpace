@@ -4,9 +4,73 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Rust Mesa</title>
+    <style>
+      #loading-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+        color: #fff2e2;
+        background: radial-gradient(ellipse at 50% 68%, #4a2c20 0%, #211610 52%, #100d0b 100%);
+        font-family: system-ui, sans-serif;
+        text-align: center;
+      }
+      #loading-screen[hidden], #loading-screen [hidden] { display: none; }
+      .loading-content { width: min(100%, 440px); }
+      .loading-title {
+        margin: 0 0 20px;
+        font-size: clamp(2.5rem, 9vw, 5rem);
+        line-height: 1;
+        letter-spacing: .055em;
+        text-transform: uppercase;
+      }
+      .loading-track {
+        height: 3px;
+        max-width: 260px;
+        margin: auto;
+        overflow: hidden;
+        border-radius: 4px;
+        background: #78553d;
+      }
+      .loading-track::before {
+        content: '';
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: inherit;
+        background: #f0a95f;
+        animation: loading-sweep 1.35s ease-in-out infinite alternate;
+      }
+      #loading-status { margin: 16px 0 0; color: #e0c5aa; }
+      #loading-retry {
+        margin-top: 18px;
+        padding: 10px 18px;
+        border: 1px solid #b78b64;
+        border-radius: 8px;
+        background: #483326;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      @keyframes loading-sweep { from { transform: translateX(0); } to { transform: translateX(150%); } }
+      @media (prefers-reduced-motion: reduce) {
+        .loading-track::before { animation: none; margin: auto; }
+      }
+    </style>
   </head>
   <body>
-    <div id="app">
+    <div id="loading-screen">
+      <div class="loading-content">
+        <h1 class="loading-title">Rust Mesa</h1>
+        <div id="loading-track" class="loading-track" aria-hidden="true"></div>
+        <p id="loading-status" role="status">Spiel wird geladen …</p>
+        <button id="loading-retry" type="button" hidden>Erneut versuchen</button>
+        <noscript><p>Aktiviere JavaScript, um Rust Mesa zu spielen.</p></noscript>
+      </div>
+    </div>
+    <div id="app" inert aria-busy="true">
       <div id="sleep-overlay" role="status" aria-label="Du schläfst." hidden></div>
       <canvas id="game-canvas" aria-label="Rust Mesa 3D game"></canvas>
       <div id="split-screen-overlay" hidden>
@@ -88,7 +152,10 @@
       <section class="overlay" id="overlay">
         <h1 id="overlay-title">Rust Mesa</h1>
         <p id="overlay-copy">Dein Raumschiff ist abgestürzt. Berge den Treibstofftank aus dem verlassenen Gebäude und finde mit dem Wachturm die Landestütze in einer vergrabenen Space-Schatztruhe. Für die Reparatur brauchst du außerdem 20 Kupfer für die Landestütze, 100 Salz und 30 Kristalle plus 20 blaue Kristalle.</p>
-        <button id="start-button" type="button">Start run</button>
+        <div class="start-actions">
+          <button id="start-button" type="button">Start run</button>
+          <button id="trailer-button" type="button" aria-haspopup="dialog">Gameplay-Trailer</button>
+        </div>
         <div class="player-names">
           <label>Spieler 1 <input data-player-name maxlength="24" placeholder="Spieler 1" autocomplete="off" /></label>
           <label>Spieler 2 <input data-player-name maxlength="24" placeholder="Spieler 2" autocomplete="off" /></label>
@@ -99,6 +166,15 @@
         <small id="load-delete-hint" hidden>Spielstand auswählen · C zum Löschen</small>
         <button id="load-button" type="button" hidden>Spielstand laden</button>
       </section>
+
+      <dialog id="trailer-menu" aria-labelledby="trailer-title">
+        <header>
+          <h2 id="trailer-title">Gameplay-Trailer</h2>
+          <button id="trailer-close" type="button" autofocus>Schliessen</button>
+        </header>
+        <video id="gameplay-trailer" aria-labelledby="trailer-title" controls playsinline preload="none" tabindex="0"></video>
+        <p id="trailer-error" role="status" hidden>Der Trailer konnte nicht geladen werden.</p>
+      </dialog>
 
       <dialog id="pause-menu" aria-labelledby="pause-title">
         <div class="pause-layout">
@@ -276,6 +352,7 @@
               <select id="resource-transfer-kind">
                 <option value="stone">Stein</option>
                 <option value="copper">Kupfer</option>
+                <option value="gold">Gold</option>
                 <option value="salt">Salz</option>
                 <option value="crystal">Violetter Kristall</option>
                 <option value="blue-crystal">Blauer Kristall</option>
@@ -332,6 +409,7 @@
             <article class="inventory-slot empty" id="inventory-crystal" aria-live="polite"></article>
             <article class="inventory-slot empty" id="inventory-blue-crystal" aria-live="polite"></article>
             <article class="inventory-slot empty" id="inventory-copper" aria-live="polite"></article>
+            <article class="inventory-slot empty" id="inventory-gold" aria-live="polite"></article>
             <article class="inventory-slot empty" id="inventory-salt" aria-live="polite"></article>
           </div>
         </section>
@@ -345,6 +423,6 @@
         <button class="control" id="right-control" type="button">›</button>
       </div>
     </div>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/bootstrap.js"></script>
   </body>
 </html>

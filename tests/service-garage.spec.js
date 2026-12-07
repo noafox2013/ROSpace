@@ -236,6 +236,7 @@ test('the truck can be repaired, driven out of the garage, and parked at a saved
     ` });
   });
   await page.goto('http://127.0.0.1:5173/');
+  await page.waitForFunction(() => typeof window.approachGarage === 'function', undefined, { polling: 100 });
   const approach = await page.evaluate(() => window.approachGarage(true));
   expect(approach).toEqual({ outside: true, eastOfRuin: 24 });
   const garageLockHint = page.locator('#garage-lock-hint');

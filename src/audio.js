@@ -6,6 +6,12 @@ import canopyUrl from './assets/CarWindowOpen_BW.52121.wav?url';
 import wormUrl from './assets/ESM_EMWI_FX_impact_earth_stone_rockslide_dynamite_explosion_03.wav?url';
 import wormArrivalUrl from './assets/ESM_EMWI_FX_whoosh_earth_rocks_tumble_dark_muffled_crunchy_rumble_05.wav?url';
 import { createSoundTextures } from './sound-textures.js';
+// Pitch-shaped excerpt with stereo reverb from the U.S. Fish and Wildlife Service public-domain recording.
+// https://commons.wikimedia.org/wiki/File:Wolf_howls.ogg
+import wormHowlUrl from './assets/sandworm-howl.wav?url';
+import wormRaspUrl from './assets/sandworm-howl-rasp.wav?url';
+import wormBrokenHowlUrl from './assets/sandworm-howl-broken.wav?url';
+import wormHurtUrl from './assets/sandworm-hurt.wav?url';
 import laserBeamUrl from './assets/SciFiLaserBeam_S08SF.339.wav?url';
 import crystalBreakUrl from './assets/GlassBreakLarge_SFXB.2341.wav?url';
 import indoorWalkingUrl from './assets/ESM_Footstep_on_Concrete_1_Organic_Foley_Sound_Design_Post_Production_Human_Walk.wav?url';
@@ -32,9 +38,10 @@ export function createGameAudio({ explorerOnly = false } = {}) {
   let scannerBuffer = null, scannerVoice = null;
   let doorBuffer = null;
   let canopyBuffer = null, canopyVoice = null;
-  let wormBuffer = null, wormVoice = null, lastWormPhase = 'buried';
+  let wormBuffer = null, lastWormPhase = 'buried', wormImpactPlayed = false;
+  let wormHowls = [], lastWormHowl = null, wormHowlPlayed = false, wormHurtBuffer = null;
   let wormArrivalBuffer = null, wormArrivalPlayed = false;
-  const wormArrivalVoices = new Set();
+  const wormVoices = new Set();
   let stepSide = 1;
   let jetSpool = 0, jetFiring = false, wasPlaying = false, lastUpdate = 0;
   let listener = { x: 0, y: 0, z: 0, rightX: 1, rightZ: 0 };
@@ -99,6 +106,15 @@ export function createGameAudio({ explorerOnly = false } = {}) {
           .then(bytes => context.decodeAudioData(bytes))
           .then(buffer => { wormBuffer = buffer; })
           .catch(() => { /* Procedural worm rumble remains available. */ });
+        Promise.allSettled([wormHowlUrl, wormRaspUrl, wormBrokenHowlUrl].map(url => fetch(url)
+          .then(response => { if (!response.ok) throw new Error('Sandworm howl unavailable'); return response.arrayBuffer(); })
+          .then(bytes => context.decodeAudioData(bytes))))
+          .then(results => { wormHowls = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []); });
+        fetch(wormHurtUrl)
+          .then(response => { if (!response.ok) throw new Error('Sandworm injury audio unavailable'); return response.arrayBuffer(); })
+          .then(bytes => context.decodeAudioData(bytes))
+          .then(buffer => { wormHurtBuffer = buffer; })
+          .catch(() => { /* Hit feedback remains visible if the sample fails to load. */ });
         fetch(laserBeamUrl)
           .then(response => { if (!response.ok) throw new Error('Laser audio unavailable'); return response.arrayBuffer(); })
           .then(bytes => context.decodeAudioData(bytes))
@@ -198,7 +214,7 @@ export function createGameAudio({ explorerOnly = false } = {}) {
   function play(name, amount = 1, position = null, rockSize = 1) {
     if (!context || context.state !== 'running') return;
     const now = context.currentTime;
-    if (now - (lastPlayed.get(name) ?? -100) < ((name === 'impact' || name === 'groundImpact') ? 0.13 : 0.065)) return;
+    if (name !== 'wormHurt' && now - (lastPlayed.get(name) ?? -100) < ((name === 'impact' || name === 'groundImpact') ? 0.13 : 0.065)) return;
     lastPlayed.set(name, now);
     if (name === 'canopy') {
       stopCanopySound();
@@ -246,11 +262,12 @@ export function createGameAudio({ explorerOnly = false } = {}) {
     const variation = (0.94 + Math.random() * 0.12) * (name === 'rock' ? rockPitch : 1);
     const material = { step: 'sand', metalStep: 'metal', shot: 'exhaust', impact: 'stone', rock: 'stone', crystal: 'glass', hurt: 'cloth', death: 'earth', horn: 'breath', buy: 'cloth', message: 'breath', sleep: 'cloth', seat: 'cloth' }[name] || 'cloth';
     const sound = (options) => layer({ ...options, type: options.type || material, pan: position ? spatialPan : (options.pan ?? 0), wet: interfaceSound ? 0 : 1, air: 18000 / (1 + distance / 18 + behind * 1.8), delay: (options.delay ?? 0) + Math.min(0.5, distance / 343), frequency: (options.frequency ?? 200) * variation, gain: (options.gain ?? 0.15) * amount * attenuation * (0.9 + Math.random() * 0.1) });
-    const recordedSound = name === 'rock' ? rockBreakBuffer : name === 'crystal' ? crystalBreakBuffer : name === 'door' ? doorBuffer : null;
-    if (name === 'door' && !recordedSound) return;
+    const recordedSound = name === 'rock' ? rockBreakBuffer : name === 'crystal' ? crystalBreakBuffer
+      : name === 'door' ? doorBuffer : name === 'wormHurt' ? wormHurtBuffer : null;
+    if ((name === 'door' || name === 'wormHurt') && !recordedSound) return;
     if (recordedSound) {
       const source = context.createBufferSource(); source.buffer = recordedSound;
-      source.playbackRate.value = name === 'rock' ? rockPitch : 1;
+      source.playbackRate.value = name === 'rock' ? rockPitch : name === 'wormHurt' ? 0.72 : 1;
       const gain = context.createGain(); gain.gain.value = 0.85 * amount * attenuation;
       const pan = context.createStereoPanner(); pan.pan.value = spatialPan;
       const filter = context.createBiquadFilter(); filter.type = 'lowpass';
@@ -365,46 +382,35 @@ export function createGameAudio({ explorerOnly = false } = {}) {
     const audible = playing && !globalThis.document?.hidden;
     if (!wormPresent) wormArrivalPlayed = false;
     if (audible && wormPresent && !wormArrivalPlayed && wormArrivalBuffer && context?.state === 'running') {
-      const source = context.createBufferSource(); source.buffer = wormArrivalBuffer;
-      const gain = context.createGain(); gain.gain.value = 0;
-      const panner = context.createStereoPanner(); panner.pan.value = wormPan;
-      const filter = context.createBiquadFilter(); filter.type = 'lowpass';
-      source.connect(filter).connect(gain).connect(panner).connect(master);
-      const voice = { source, gain, panner, filter };
-      wormArrivalVoices.add(voice); wormArrivalPlayed = true;
-      source.onended = () => {
-        source.disconnect(); filter.disconnect(); gain.disconnect(); panner.disconnect();
-        wormArrivalVoices.delete(voice);
-      };
-      source.start();
-    }
-    for (const { gain, panner, filter } of wormArrivalVoices) {
-      const distance = Math.max(0, wormDistance || 0);
-      gain.gain.setTargetAtTime(audible && wormPresent ? (indoors ? 0.3 : 0.85) / (1 + distance / 90) : 0, context.currentTime, 0.04);
-      panner.pan.setTargetAtTime(wormPan, context.currentTime, 0.06);
-      filter.frequency.setTargetAtTime((indoors ? 900 : 14000) / (1 + distance / 180), context.currentTime, 0.1);
+      startWormSound(wormArrivalBuffer, wormPan, 'arrival');
+      wormArrivalPlayed = true;
     }
     if (wormPhase === 'buried') lastWormPhase = 'buried';
-    if (!audible) stopWormSound();
-    if (audible && wormPhase !== 'buried' && wormPhase !== lastWormPhase && wormBuffer && context?.state === 'running') {
-      stopWormSound();
-      const source = context.createBufferSource(); source.buffer = wormBuffer;
-      const gain = context.createGain(); gain.gain.value = 0;
-      const panner = context.createStereoPanner(); panner.pan.value = wormPan;
-      const filter = context.createBiquadFilter(); filter.type = 'lowpass';
-      source.connect(filter).connect(gain).connect(panner).connect(master);
-      const voice = { source, gain, panner, filter };
-      wormVoice = voice; lastWormPhase = wormPhase;
-      source.onended = () => {
-        source.disconnect(); filter.disconnect(); gain.disconnect(); panner.disconnect();
-        if (wormVoice === voice) wormVoice = null;
-      };
-      source.start();
+    if (!audible) stopWormSounds(false);
+    if (audible && wormPhase !== 'buried' && context?.state === 'running') {
+      if (wormPhase !== lastWormPhase) {
+        stopWormSounds(false);
+        lastWormPhase = wormPhase;
+        wormImpactPlayed = false;
+        wormHowlPlayed = false;
+      }
+      if (wormPhase === 'emerging' && !wormHowlPlayed && wormHowls.length) {
+        const choices = wormHowls.length > 1 ? wormHowls.filter(buffer => buffer !== lastWormHowl) : wormHowls;
+        lastWormHowl = choices[Math.floor(Math.random() * choices.length)];
+        startWormSound(lastWormHowl, wormPan, 'howl');
+        wormHowlPlayed = true;
+      }
+      if (!wormImpactPlayed && wormBuffer) {
+        startWormSound(wormBuffer, wormPan, 'impact');
+        wormImpactPlayed = true;
+      }
     }
-    if (wormVoice) {
-      const { gain, panner, filter } = wormVoice;
+    const howling = [...wormVoices].some(voice => voice.kind === 'howl');
+    for (const { gain, panner, filter, kind } of wormVoices) {
       const distance = Math.max(0, wormDistance || 0);
-      gain.gain.setTargetAtTime((indoors ? 0.3 : 0.85) / (1 + distance / 90), context.currentTime, 0.04);
+      const strength = kind === 'howl' ? 1.75 : kind === 'arrival' && howling ? 0.30 : 0.85;
+      const spatialGain = audible && (kind !== 'arrival' || wormPresent) ? strength * (indoors ? 0.35 : 1) : 0;
+      gain.gain.setTargetAtTime(spatialGain / (1 + distance / 90), context.currentTime, 0.04);
       panner.pan.setTargetAtTime(wormPan, context.currentTime, 0.06);
       filter.frequency.setTargetAtTime((indoors ? 900 : 14000) / (1 + distance / 180), context.currentTime, 0.1);
     }
@@ -440,10 +446,10 @@ export function createGameAudio({ explorerOnly = false } = {}) {
     loop('jetBody', level * combustion * 0.12, 260 + jetSpool * 200, 'earth');
     updateRecordedLaser(Boolean(audible && beam), audible ? 0.28 : 0.025);
     updateWalking(Boolean(audible && moving), sprinting, indoors);
-    const proximity = wormPresent ? Math.max(0, 1 - wormDistance / 150) : 0;
-    loop('worm', level * Math.min(0.4, shake * 0.3 + proximity * 0.07), 95 + Math.min(1, shake) * 200, 'earth', wormPan);
-    loop('wormSand', level * Math.min(0.12, shake * 0.12), 1200 / (1 + (wormDistance || 0) / 100), 'sand', wormPan);
-    loop('wormBody', level * Math.min(0.08, shake * 0.08), 36, 'sine', wormPan * 0.5);
+    loop('worm', level * Math.min(0.24, shake * 0.21) * (howling ? 0.12 : 1),
+      112 + Math.min(1, shake) * 115, 'earth', wormPan);
+    loop('wormSand', level * Math.min(0.12, shake * 0.12) * (howling ? 0.42 : 1),
+      1200 / (1 + (wormDistance || 0) / 100), 'sand', wormPan);
   }
   function updateRecordedLaser(active, fadeOut = 0.28) {
     if (active && !laserVoice && laserBuffer && context?.state === 'running') {
@@ -518,12 +524,7 @@ export function createGameAudio({ explorerOnly = false } = {}) {
   function silence() {
     stopCanopySound();
     stopScannerSound();
-    for (const voice of wormArrivalVoices) {
-      voice.gain.gain.setTargetAtTime(0, context.currentTime, 0.015);
-      voice.source.stop(context.currentTime + 0.08);
-    }
-    wormArrivalVoices.clear();
-    stopWormSound();
+    stopWormSounds(true);
     updateStormAudio(0);
     updateWind(false);
     updateWalking(false);
@@ -547,11 +548,28 @@ export function createGameAudio({ explorerOnly = false } = {}) {
     gain.gain.setTargetAtTime(0, context.currentTime, 0.015);
     source.stop(context.currentTime + 0.08);
   }
-  function stopWormSound() {
-    if (!wormVoice) return;
-    const { source, gain } = wormVoice; wormVoice = null;
-    gain.gain.setTargetAtTime(0, context.currentTime, 0.015);
-    source.stop(context.currentTime + 0.08);
+  function startWormSound(buffer, pan, kind) {
+    const source = context.createBufferSource(); source.buffer = buffer;
+    if (kind === 'howl') source.playbackRate.value = 0.98 + Math.random() * 0.05;
+    const gain = context.createGain(); gain.gain.value = 0;
+    const panner = context.createStereoPanner(); panner.pan.value = pan;
+    const filter = context.createBiquadFilter(); filter.type = 'lowpass';
+    source.connect(filter).connect(gain).connect(panner).connect(master);
+    const voice = { source, gain, panner, filter, kind };
+    wormVoices.add(voice);
+    source.onended = () => {
+      source.disconnect(); filter.disconnect(); gain.disconnect(); panner.disconnect();
+      wormVoices.delete(voice);
+    };
+    source.start();
+  }
+  function stopWormSounds(includeArrival) {
+    for (const voice of wormVoices) {
+      if (voice.kind === 'arrival' && !includeArrival) continue;
+      wormVoices.delete(voice);
+      voice.gain.gain.setTargetAtTime(0, context.currentTime, 0.015);
+      voice.source.stop(context.currentTime + 0.08);
+    }
   }
   globalThis.document?.addEventListener('visibilitychange', () => { if (document.hidden) silence(); });
   return { unlock, play, update, silence, setCockpit, setMuted(value) { muted = value; if (master) master.gain.setTargetAtTime(muted ? 0 : 0.55, context.currentTime, 0.04); } };

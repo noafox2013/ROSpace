@@ -10,10 +10,10 @@ export function createPlayerGraves(scene, container, terrainHeight, itemKeys) {
   const projected = new THREE.Vector3();
   const anchor = new THREE.Vector3();
 
-  function add(owner, x, z, items, equipment) {
+  function add(owner, x, z, items, equipment, ground) {
     const object = new THREE.Mesh(sphere, steel);
     object.name = 'player-grave';
-    object.position.set(x, terrainHeight(x, z) + 0.58, z);
+    object.position.set(x, (Number.isFinite(ground) ? ground : terrainHeight(x, z)) + 0.58, z);
     object.castShadow = object.receiveShadow = true;
     const ring = new THREE.Mesh(seam, darkSteel);
     ring.rotation.x = Math.PI / 2;
@@ -26,7 +26,7 @@ export function createPlayerGraves(scene, container, terrainHeight, itemKeys) {
       container.append(label);
       return label;
     });
-    graves.push({ owner, object, labels, items, equipment });
+    graves.push({ owner, object, labels, items, equipment, ground });
   }
 
   function remove(grave) {
@@ -75,7 +75,8 @@ export function createPlayerGraves(scene, container, terrainHeight, itemKeys) {
   }
 
   function snapshot() {
-    return graves.map(({ owner, object, items, equipment }) => ({ owner, x: object.position.x, z: object.position.z, items, equipment }));
+    return graves.map(({ owner, object, items, equipment, ground }) => ({ owner, x: object.position.x, z: object.position.z,
+      items, equipment, ...(Number.isFinite(ground) ? { ground } : {}) }));
   }
 
   function clear() {
@@ -90,7 +91,7 @@ export function createPlayerGraves(scene, container, terrainHeight, itemKeys) {
       const items = Object.fromEntries(itemKeys.filter(key => Number.isSafeInteger(grave.items?.[key]) && grave.items[key] > 0)
         .map(key => [key, grave.items[key]]));
       if (items.blueCrystals) items.blueCrystals = Math.min(items.blueCrystals, items.crystals ?? 0);
-      add(grave.owner, grave.x, grave.z, items, grave.equipment === true);
+      add(grave.owner, grave.x, grave.z, items, grave.equipment === true, grave.ground);
     }
   }
 

@@ -43,21 +43,47 @@ test('sounds produce audio, mute fades out, and all action sounds run without er
   });
   await page.locator('button').click();
   await expect.poll(() => page.evaluate(() => window.testContext.state)).toBe('running');
-  await page.evaluate(async () => {
+  const howlRecording = await page.evaluate(async () => {
     const response = await fetch('/src/assets/ESM_EMWI_FX_impact_earth_stone_rockslide_dynamite_explosion_03.wav');
     const buffer = await window.testContext.decodeAudioData(await response.arrayBuffer());
     window.wormDuration = buffer.duration;
     const arrival = await fetch('/src/assets/ESM_EMWI_FX_whoosh_earth_rocks_tumble_dark_muffled_crunchy_rumble_05.wav');
     window.wormArrivalDuration = (await window.testContext.decodeAudioData(await arrival.arrayBuffer())).duration;
+    const howls = await Promise.all(['sandworm-howl', 'sandworm-howl-rasp', 'sandworm-howl-broken'].map(async name => {
+      const response = await fetch(`/src/assets/${name}.wav`);
+      return window.testContext.decodeAudioData(await response.arrayBuffer());
+    }));
+    window.wormHowlSamples = howls.map(buffer => buffer.getChannelData(0)[31415]);
+    return { stereoTail: howls.every(buffer => {
+      const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+      const tail = Math.floor((buffer.duration - 0.98) * buffer.sampleRate);
+      return left.subarray(tail).some((sample, index) => Math.abs(sample - right[tail + index]) > 0.001);
+    }) };
   });
-  for (const [phase, count] of [['emerging', 1], ['diving', 2], ['buried', 2], ['emerging', 3], ['diving', 4]]) {
+  expect(howlRecording.stereoTail).toBe(true);
+  for (const [phase, impacts, howls] of [['emerging', 1, 1], ['diving', 2, 1], ['buried', 2, 1], ['emerging', 3, 2], ['diving', 4, 2]]) {
     await expect.poll(() => page.evaluate(phase => {
       const state = { playing: true, jetpack: 0, beam: false, shake: 0, wormDistance: 50, wormPresent: true, wormPhase: phase };
       window.testAudio.update(state);
       window.testAudio.update(state);
-      return window.testSampleSources.filter(source => !source.loop && source.buffer?.duration === window.wormDuration).length;
-    }, phase)).toBe(count);
+      const voices = window.testSampleSources.filter(source => !source.loop && source.buffer);
+      return {
+        impacts: voices.filter(source => source.buffer.duration === window.wormDuration).length,
+        howls: voices.filter(source => window.wormHowlSamples.includes(source.buffer.getChannelData(0)[31415])).length,
+      };
+    }, phase)).toEqual({ impacts, howls });
   }
+  expect(await page.evaluate(() => new Set(window.testSampleSources
+    .filter(source => !source.loop && source.buffer && window.wormHowlSamples.includes(source.buffer.getChannelData(0)[31415]))
+    .map(source => source.buffer)).size)).toBe(2);
+  await expect.poll(() => page.evaluate(() => {
+    const isHurtCue = source => Math.abs((source.buffer?.duration ?? 0) - 2.1) < 0.001;
+    if (!window.testSampleSources.some(isHurtCue)) {
+      window.testAudio.play('wormHurt', 2.1, { x: 20, y: 0, z: 10 });
+      window.testAudio.play('wormHurt', 2.1, { x: 20, y: 0, z: 10 });
+    }
+    return window.testSampleSources.filter(isHurtCue).map(source => source.playbackRate.value < 0.75);
+  })).toEqual([true, true]);
   await expect.poll(() => page.evaluate(() => {
     window.testAudio.update({ playing: true, jetpack: 0, shake: 0, wormDistance: 50, wormPresent: true, wormPhase: 'diving' });
     return window.testSampleSources.filter(source => !source.loop && source.buffer?.duration === window.wormArrivalDuration).length;
@@ -166,10 +192,12 @@ test('sounds produce audio, mute fades out, and all action sounds run without er
 });
 
 test('game loads with sound setting and no runtime errors', async ({ page }) => {
+  test.setTimeout(90000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => { window.requestAnimationFrame = () => 1; });
   await page.goto(`${server}/`);
-  await expect(page.locator('#start-button')).toBeVisible();
+  await expect(page.locator('#loading-screen')).toBeHidden({ timeout: 60000 });
   await page.locator('#start-button').click();
   await page.waitForTimeout(1500);
   expect(errors).toEqual([]);

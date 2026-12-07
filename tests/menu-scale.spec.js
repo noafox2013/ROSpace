@@ -19,6 +19,7 @@ test('in-game dialogs double their controls and stay inside the viewport or play
     ` });
   });
   await page.goto('http://127.0.0.1:5173/');
+  await expect(page.locator('#loading-screen')).toBeHidden({ timeout: 60000 });
   const layout = await page.evaluate(() => {
     const menu = document.querySelector('#vehicle-call-menu');
     const button = menu.querySelector('#vehicle-call-close');
