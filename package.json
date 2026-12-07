@@ -7,9 +7,12 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test:visual": "playwright test"
+    "test:visual": "playwright test",
+    "predev": "node scripts/export-world.js",
+    "prebuild": "node scripts/export-world.js"
   },
   "dependencies": {
+    "firebase": "12.10.0",
     "three": "^0.180.0"
   },
   "devDependencies": {

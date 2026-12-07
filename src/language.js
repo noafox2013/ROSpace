@@ -1,4 +1,11 @@
 const translations = [
+  ['Online spielen', 'Play online'],
+  ['Spielername', 'Player name'],
+  ['Raumlink oder Code', 'Room link or code'],
+  ['Raum erstellen', 'Create room'],
+  ['Raum beitreten', 'Join room'],
+  ['Einladungslink kopieren', 'Copy invite link'],
+  ['Spielwelt betreten', 'Enter world'],
   ['Fahrzeug rufen', 'Call a vehicle'],
   ['Raumschiff herbeirufen', 'Call spacecraft'],
   ['Space-Truck herbeirufen', 'Call space truck'],

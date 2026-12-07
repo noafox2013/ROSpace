@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 
-test('small blue crystals stay clustered, share the purple destruction sound and persist when mined', async ({ page }) => {
+test('small blue crystals stay clustered, share the purple destruction sound and persist when mined', async ({ page, browser }) => {
   test.setTimeout(120000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -18,7 +18,7 @@ test('small blue crystals stay clustered, share the purple destruction sound and
       window.blueTest = {
         read() {
           return {
-            groups: blueCrystalGroups.map(cluster => ({ x: cluster.x, z: cluster.z, placed: cluster.placed,
+            groups: blueCrystalGroups.map(cluster => ({ x: cluster.x, z: cluster.z,
               members: cluster.members.map(crystal => {
                 const size = new THREE.Box3().setFromObject(crystal).getSize(new THREE.Vector3());
                 return { position: crystal.position.toArray(), visible: crystal.visible, height: size.y,
@@ -27,6 +27,8 @@ test('small blue crystals stay clustered, share the purple destruction sound and
                   inside: planetaryBase.inside(crystal.position) || abandonedBuilding.inside(crystal.position) };
               }) })),
             crystals: state.crystals, sounds: [...crystalSounds],
+            landmarks: [spacecraft, abandonedBuilding, watchtower, spaceTreasure].map(({ group }) => group.position.toArray()),
+            terrain: [[0, -32], [422.5, -20], [123, -9752]].map(([x, z]) => terrainHeight(x, z)),
             purpleHeight: new THREE.Box3().setFromObject(crystals[0]).getSize(new THREE.Vector3()).y,
           };
         },
@@ -62,7 +64,6 @@ test('small blue crystals stay clustered, share the purple destruction sound and
   const initial = await read();
   expect(initial.groups.length).toBe(8);
   for (const group of initial.groups) {
-    expect(group.placed).toBe(true);
     expect(group.members.length).toBeGreaterThanOrEqual(5);
     expect(group.members.length).toBeLessThanOrEqual(8);
     for (const member of group.members) {
@@ -103,7 +104,6 @@ test('small blue crystals stay clustered, share the purple destruction sound and
   expect(loaded).toHaveLength(saved.length);
   for (let i = 0; i < saved.length; i++) {
     expect(loaded[i].members).toEqual(saved[i].members);
-    expect(loaded[i].placed).toBe(true);
     expect(loaded[i].x).toBeCloseTo(saved[i].x, 8);
     expect(loaded[i].z).toBeCloseTo(saved[i].z, 8);
   }
@@ -112,16 +112,32 @@ test('small blue crystals stay clustered, share the purple destruction sound and
   await expect(page.locator('#inventory-crystal small')).toHaveText('3 Stück');
   await expect(page.locator('#inventory-total')).toHaveText('4 gesammelt');
   await page.evaluate(() => window.blueTest.travel());
-  const distant = await read();
-  for (const group of distant.groups) {
-    expect(group.placed).toBe(true);
-    expect(Math.abs(group.x - 900)).toBeLessThan(150);
-    expect(Math.abs(group.z - 900)).toBeLessThan(150);
-    for (const member of group.members) {
-      expect(member.visible).toBe(true);
-      expect(Math.hypot(member.position[0] - group.x, member.position[2] - group.z)).toBeLessThan(2.5);
-      expect(member.clearance).toBeCloseTo(0.04, 6);
-    }
+  expect((await read()).groups).toEqual(loaded);
+
+  // A fresh browser has the same layout and an independent save state.
+  const fresh = await browser.newPage();
+  try {
+    await fresh.addInitScript(() => { window.requestAnimationFrame = () => 1; });
+    await fresh.route('**/src/main.js*', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: await response.text() + `
+        window.worldSample = {
+          deposits: blueCrystalGroups.map(({ members }) => members.map(member => member.position.toArray())),
+          landmarks: [spacecraft, abandonedBuilding, watchtower, spaceTreasure].map(({ group }) => group.position.toArray()),
+          terrain: [[0, -32], [422.5, -20], [123, -9752]].map(([x, z]) => terrainHeight(x, z)),
+        };
+      ` });
+    });
+    await fresh.goto('http://127.0.0.1:5173/');
+    await expect(fresh.locator('#start-button')).toBeEnabled({ timeout: 30000 });
+    expect(await fresh.locator('html').getAttribute('data-world-version'))
+      .toBe(await page.locator('html').getAttribute('data-world-version'));
+    const freshWorld = await fresh.evaluate(() => window.worldSample);
+    expect(freshWorld.deposits).toEqual(initial.groups.map(group => group.members.map(member => member.position)));
+    expect(freshWorld.landmarks).toEqual(initial.landmarks);
+    expect(freshWorld.terrain).toEqual(initial.terrain);
+  } finally {
+    await fresh.close();
   }
   expect(errors).toEqual([]);
 });

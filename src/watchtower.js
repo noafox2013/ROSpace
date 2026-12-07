@@ -1,11 +1,9 @@
 import * as THREE from 'three';
 import { surfaceFinish } from './surface-detail.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { nearestDuneCrest } from './dunes.js';
-import { spacecraftLocation } from './spacecraft.js';
 import { createTowerLift } from './tower-lift.js';
 
-export const watchtowerLocation = nearestDuneCrest(spacecraftLocation.x,spacecraftLocation.z);
+export const watchtowerLocation = { x: 422.703729533796, z: -21.043049854131922, height: 29.767800181585017 };
 export const watchtowerDeckHeight = 18.68;
 const cabinSides = 12;
 const cabinRadius = 6.2;

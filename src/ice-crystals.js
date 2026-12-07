@@ -3,14 +3,24 @@ import { sceneryGridCenters } from './scenery-streaming.js';
 import { detailMaterial, surfaceFinish } from './surface-detail.js';
 
 export const SALT_YIELD = 10;
-const cellSize = 48;
+export const iceCrystalCellSize = 48;
 
 function cellNoise(x, z, salt) {
   const value = Math.sin(x * 127.1 + z * 311.7 + salt * 61.3) * 43758.5453;
   return value - Math.floor(value);
 }
 
-export function createIceCrystals(world, groundHeight, canPlace, createCrystalGeometry) {
+export function iceCrystalSite(x, z) {
+  if (cellNoise(x, z, 1) < 0.54) return null;
+  return {
+    x: (x + (cellNoise(x, z, 2) - 0.5) * 0.7) * iceCrystalCellSize,
+    z: (z + (cellNoise(x, z, 3) - 0.5) * 0.7) * iceCrystalCellSize,
+    yaw: cellNoise(x, z, 4) * Math.PI * 2,
+    scale: 0.82 + cellNoise(x, z, 5) * 0.44,
+  };
+}
+
+export function createIceCrystals(world, groundHeight, canPlace, createCrystalGeometry, lookup = iceCrystalSite) {
   const root = new THREE.Group();
   root.name = 'ice-crystals';
   world.add(root);
@@ -49,24 +59,22 @@ export function createIceCrystals(world, groundHeight, canPlace, createCrystalGe
   }
 
   function update(position, partner) {
-    const centers = sceneryGridCenters(position, partner, cellSize);
+    const centers = sceneryGridCenters(position, partner, iceCrystalCellSize);
     const key = String(centers);
     if (key === previousCenters) return;
     previousCenters = key;
     const nearby = new Set();
     for (const [cellX, cellZ] of centers) for (let z = cellZ - 2; z <= cellZ + 2; z++) for (let x = cellX - 2; x <= cellX + 2; x++) {
-      if (cellNoise(x, z, 1) < 0.54) continue;
-      const worldX = (x + (cellNoise(x, z, 2) - 0.5) * 0.7) * cellSize;
-      const worldZ = (z + (cellNoise(x, z, 3) - 0.5) * 0.7) * cellSize;
-      if (!canPlace(worldX, worldZ)) continue;
+      const site = lookup(x, z);
+      if (!site || !canPlace(site.x, site.z)) continue;
       const id = `${x},${z}`;
       nearby.add(id);
       if (sites.has(id)) continue;
       const deposit = makeDeposit(id);
       deposit.visible = !depleted.has(id);
-      deposit.position.set(worldX, groundHeight(worldX, worldZ) + 0.01, worldZ);
-      deposit.rotation.y = cellNoise(x, z, 4) * Math.PI * 2;
-      deposit.scale.setScalar(0.82 + cellNoise(x, z, 5) * 0.44);
+      deposit.position.set(site.x, groundHeight(site.x, site.z) + 0.01, site.z);
+      deposit.rotation.y = site.yaw;
+      deposit.scale.setScalar(site.scale);
       root.add(deposit);
       sites.set(id, deposit);
     }

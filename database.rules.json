@@ -1,0 +1,32 @@
+{
+  "rules": {
+    "explorationRooms": {
+      "$room": {
+        ".read": "auth != null && $room.matches(/^[a-f0-9]{24}$/)",
+        "$slot": {
+          ".write": "auth != null && $room.matches(/^[a-f0-9]{24}$/) && ($slot === 'host' || $slot === 'guest') && (!data.exists() || data.child('uid').val() === auth.uid) && (!newData.exists() || (newData.child('uid').val() === auth.uid && ($slot === 'host' ? data.parent().child('guest/uid').val() !== auth.uid : data.parent().child('host/uid').val() !== auth.uid && (data.exists() || data.parent().child('host/version').val() === newData.child('version').val()))))",
+          ".validate": "newData.hasChildren(['uid', 'name', 'version', 'pose'])",
+          "uid": { ".validate": "newData.val() === auth.uid" },
+          "name": { ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 24 && (!data.exists() || newData.val() === data.val())" },
+          "version": { ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{16}$/) && (!data.exists() || newData.val() === data.val())" },
+          "pose": {
+            ".validate": "newData.hasChildren(['x','y','z','yaw','pitch','gait','sprint','direction','height','burn','playing'])",
+            "x": { ".validate": "newData.isNumber() && newData.val() >= -500000 && newData.val() <= 500000" },
+            "y": { ".validate": "newData.isNumber() && newData.val() >= -500000 && newData.val() <= 500000" },
+            "z": { ".validate": "newData.isNumber() && newData.val() >= -500000 && newData.val() <= 500000" },
+            "yaw": { ".validate": "newData.isNumber() && newData.val() >= -3.15 && newData.val() <= 3.15" },
+            "pitch": { ".validate": "newData.isNumber() && newData.val() >= -1.6 && newData.val() <= 1.6" },
+            "gait": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1" },
+            "sprint": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1" },
+            "direction": { ".validate": "newData.val() === -1 || newData.val() === 0 || newData.val() === 1" },
+            "height": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 500000" },
+            "burn": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1" },
+            "playing": { ".validate": "newData.isBoolean()" },
+            "$other": { ".validate": false }
+          },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}

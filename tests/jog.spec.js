@@ -43,6 +43,7 @@ test('jogging keeps knees connected and feet above ground through a complete str
     ` });
   });
   await page.goto('http://127.0.0.1:5173/');
+  await expect(page.locator('#start-button')).toBeEnabled({ timeout: 30000 });
   const result = await page.evaluate(() => window.auditJog());
   expect(result.jointError).toBeLessThan(0.003);
   expect(result.minFootLift).toBeGreaterThanOrEqual(-0.001);

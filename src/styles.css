@@ -1121,3 +1121,47 @@ button:focus-visible, select:focus-visible, input:focus-visible, [tabindex]:focu
 }
 .vehicle-call-actions button:disabled { opacity: 0.45; cursor: default; }
 #vehicle-call-status:empty { display: none; }
+
+#online-menu {
+  width: 340px;
+  padding: min(24px, var(--menu-padding));
+  border: 1px solid #86664b;
+  border-radius: 14px;
+  color: #f5e7d5;
+  background: #241e1a;
+}
+
+#online-menu::backdrop { background: #100c09ad; }
+#online-menu h2 { margin: 0 0 14px; }
+#online-menu form { display: grid; gap: 8px; }
+#online-menu input, #online-menu button {
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid #86664b;
+  border-radius: 6px;
+  color: inherit;
+  background: #483326;
+}
+#online-menu input { background: #1c1714; }
+#online-menu button { cursor: pointer; }
+#online-menu button:disabled { opacity: 0.55; cursor: wait; }
+.online-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#online-message { min-height: 1.25em; margin: 12px 0 0; color: #dec4a6; }
+#pause-menu #online-pause-copy[hidden] { display: none; }
+#online-status {
+  position: fixed;
+  top: 9px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  max-width: 70vw;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #142328dd;
+  color: #ecfff5;
+  font-size: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}

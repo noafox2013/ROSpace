@@ -48,6 +48,7 @@ test('controller starts a run, moves and looks, operates menus and releases inpu
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('http://127.0.0.1:5173/');
+  await expect(page.locator('#start-button')).toBeEnabled({ timeout: 30000 });
   await page.bringToFront();
   await page.evaluate(() => window.stepController());
   await expect(page.locator('#controller-status')).toBeVisible();

@@ -33,7 +33,7 @@ function createCopperOreMaterial() {
   return rock;
 }
 
-export function createCopperMines(world, groundHeight, canPlace) {
+export function createCopperMines(world, groundHeight, canPlace, lookup = copperMineSite) {
   const root = new THREE.Group();
   root.name = 'copper-mines';
   world.add(root);
@@ -71,7 +71,7 @@ export function createCopperMines(world, groundHeight, canPlace) {
     previousCenters = key;
     const nearby = new Set();
     for (const [cellX, cellZ] of centers) for (let z = cellZ - 2; z <= cellZ + 2; z++) for (let x = cellX - 2; x <= cellX + 2; x++) {
-      const site = copperMineSite(x, z);
+      const site = lookup(x, z);
       if (!site || !canPlace(site.x, site.z)) continue;
       nearby.add(site.id);
       if (sites.has(site.id)) continue;
