@@ -1,3 +1,8 @@
+import './styles.css';
+import terrainUrl from '../.world/terrain.bin?url';
+import layout from '../.world/layout.json';
+import { loadSharedWorld } from './shared-world.js';
+
 const loadingScreen = document.querySelector('#loading-screen');
 const loadingStatus = document.querySelector('#loading-status');
 const loadingTrack = document.querySelector('#loading-track');
@@ -19,7 +24,11 @@ async function loadGame() {
   started = true;
   clearTimeout(fallback);
   try {
+    await loadSharedWorld(terrainUrl, layout);
     await import('./main.js');
+    for (const button of document.querySelectorAll('#start-button, #split-screen-start, #load-button, #online-play')) {
+      button.disabled = false;
+    }
     app.inert = false;
     app.removeAttribute('aria-busy');
     loadingScreen.hidden = true;

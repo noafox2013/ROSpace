@@ -23,52 +23,23 @@ test('local players move, trade and save independently in split screen', async (
           state.curseLifted = true;
         },
         checkDesertScenery() {
+          const scenery = () => world.children.filter(object => object.material === naturalGrassMaterial || rocks.includes(object))
+            .map(object => object.position.toArray());
+          const initial = scenery();
           restoreDeathPosition({ x: 400, z: 400, yaw: Math.PI });
           setSplitScreen(true, [400, 10000, Math.PI, 0]);
-          const grass = partnerGrass.children;
-          const stones = rocks.filter(rock => !rock.userData.isCrystal);
-          const distantStones = partnerRocks.filter(rock => !rock.userData.isCrystal);
-          const first = splitScreenPartner.avatar.position;
-          const matches = {
-            grass: grass.length === grassTufts.length && grass.every((tuft, index) => {
-              const original = grassTufts[index];
-              return tuft.visible && tuft.geometry === original.geometry && tuft.material === original.material
-                && tuft.customDepthMaterial === original.customDepthMaterial && tuft.castShadow === original.castShadow
-                && Math.max(Math.abs(tuft.position.x - first.x), Math.abs(tuft.position.z - first.z)) <= grassPlacement.spawnRange;
-            }),
-            stones: distantStones.length === stones.length && distantStones.every((stone, index) => {
-              const original = stones[index];
-              return stone.visible && stone.geometry === original.geometry && stone.material === original.material
-                && stone.scale.equals(original.scale) && getRockStoneYield(stone) === getRockStoneYield(original);
-            }),
-          };
           splitScreenPartner.reset(ship.position, Math.PI, [400, 14000, Math.PI, 0]);
           updateSplitScreenPartner(0);
-          const current = splitScreenPartner.avatar.position;
-          const followed = grass.every(tuft => tuft.visible && Math.max(Math.abs(tuft.position.x - current.x),
-            Math.abs(tuft.position.z - current.z)) <= grassPlacement.streamRange + 1e-6);
-          setSplitScreen(true, [ship.position.x + 2, ship.position.z, Math.PI, 0]);
-          return { ...matches, followed, extraGrassNearPrimary: partnerGrass.visible };
+          return { initial, afterTravel: scenery() };
         },
-        hasGrassInIce() { return partnerGrass.children.some(tuft => tuft.visible); },
         hasLocalTerrain() {
           return [ship.position, splitScreenPartner.avatar.position].every(position =>
             terrainTiles.some(tile => tile.visible && Math.abs(tile.position.x - position.x) <= terrainTileSize / 2
               && Math.abs(tile.position.z - position.z) <= terrainTileSize / 2));
         },
-        hasPartnerResources() {
-          const position = splitScreenPartner.avatar.position;
-          const nearby = partnerRocks.filter(rock => rock.visible
-            && Math.hypot(rock.position.x - position.x, rock.position.z - position.z) < 146);
-          return {
-            stone: nearby.some(rock => !rock.userData.isCrystal),
-            violet: nearby.some(rock => rock.userData.isCrystal && !rock.userData.isBlueCrystal),
-            blue: nearby.some(rock => rock.userData.isBlueCrystal),
-          };
-        },
         minePartnerCrystals() {
-          for (const crystal of [partnerRocks.find(rock => rock.userData.isCrystal && !rock.userData.isBlueCrystal),
-            partnerBlueCrystalGroups[0].members[0]]) {
+          for (const crystal of [crystals[0],
+            blueCrystalGroups[0].members[0]]) {
             damageRock(crystal, getRockDestructionTime(crystal), partnerAudio, partnerRockProgress, partnerVitals);
           }
           updateSplitScreenPartner(0);
@@ -76,7 +47,7 @@ test('local players move, trade and save independently in split screen', async (
         },
         partnerCrystalState() {
           return { primary: state.crystals, partner: partnerVitals.crystals, blue: partnerVitals.blueCrystals,
-            minedDepositVisible: partnerBlueCrystalGroups[0].members[0].visible };
+            minedDepositVisible: blueCrystalGroups[0].members[0].visible };
         },
         step() {
           for (let i = 0; i < 20; i++) {
@@ -429,11 +400,10 @@ test('local players move, trade and save independently in split screen', async (
   expect(lights.day.map(beams => beams.length)).toEqual([2, 2]);
   expect(lights.day.flat().every(beam => !beam.visible && beam.intensity === 0)).toBe(true);
   expect(lights.night.flat().every(beam => beam.visible && beam.intensity > 0 && beam.aimedAtGround)).toBe(true);
-  expect(await page.evaluate(() => window.splitTest.checkDesertScenery())).toEqual({
-    grass: true, stones: true, followed: true, extraGrassNearPrimary: false,
-  });
+  const scenery = await page.evaluate(() => window.splitTest.checkDesertScenery());
+  expect(scenery.initial.length).toBeGreaterThan(800);
+  expect(scenery.afterTravel).toEqual(scenery.initial);
   await page.evaluate(() => window.splitTest.enterOpenTerrain());
-  expect(await page.evaluate(() => window.splitTest.hasGrassInIce())).toBe(false);
   const start = await page.evaluate(() => window.splitTest.positions());
   await page.keyboard.down('ArrowUp');
   await page.evaluate(() => window.splitTest.step());
@@ -442,7 +412,6 @@ test('local players move, trade and save independently in split screen', async (
   expect(moved[1][1]).toBeLessThan(start[1][1] - 2);
   expect(moved[0][2]).toBeCloseTo(start[0][2]);
   expect(await page.evaluate(() => window.splitTest.hasLocalTerrain())).toBe(true);
-  expect(await page.evaluate(() => window.splitTest.hasPartnerResources())).toEqual({ stone: true, violet: true, blue: true });
   await page.evaluate(() => window.splitTest.showCompass());
   await expect(page.locator('#partner-compass-heading')).toHaveText(/N · 0°/);
   expect(await page.locator('#partner-base-compass-marker').textContent())
@@ -687,7 +656,6 @@ test('local players move, trade and save independently in split screen', async (
   await page.keyboard.up('ArrowUp');
   expect(drivenTruck.truck[1]).toBeGreaterThan(parkedTruck.truck[1] + 15);
   expect(drivenTruck.originalTruck).toEqual(parkedTruck.originalTruck);
-  expect(await page.evaluate(() => window.splitTest.hasPartnerResources())).toEqual({ stone: true, violet: true, blue: true });
   await page.keyboard.down('ShiftRight');
   await page.evaluate(() => window.splitTest.advancePartnerVehicle(2));
   await page.keyboard.up('ShiftRight');

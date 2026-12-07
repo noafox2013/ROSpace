@@ -22,6 +22,10 @@ test('the truck can be repaired, driven out of the garage, and parked at a saved
   await page.route('**/src/main.js*', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: await response.text() + `
+      function placeTestRock(rock, x, z) {
+        rock.position.set(x, footprintGroundHeight(x, z) + (rock.userData.groundOffset ?? 0.18), z);
+        rock.userData.laserDamage = 0;
+      }
       let cockpitMuffled = false;
       const setCockpitAudio = audio.setCockpit;
       audio.setCockpit = value => {
@@ -124,7 +128,7 @@ test('the truck can be repaired, driven out of the garage, and parked at a saved
         const door = garage.entryPath[0];
         const pose = { x: door.x, y: door.y - 1, z: door.z, yaw: 0 };
         for (const rock of truckRockContacts(pose, 0.43, 0.43, 0.76)) {
-          moveGroundObject(rock, 0.18, door.x + 40, door.z);
+          placeTestRock(rock, door.x + 40, door.z);
         }
         saveGame();
         return new THREE.Vector3().fromArray(readSaves(localStorage)[activeSaveSlot].position)
@@ -189,21 +193,19 @@ test('the truck can be repaired, driven out of the garage, and parked at a saved
       window.clearTestDrive = () => {
         for (const rock of rocks) {
           if (Math.abs(rock.position.x - garageLocation.x) < 14 && Math.abs(rock.position.z - garageLocation.z) < 120) {
-            moveGroundObject(rock, 0.18, garageLocation.x + 36, rock.position.z);
+            placeTestRock(rock, garageLocation.x + 36, rock.position.z);
           }
         }
       };
       let driveTarget;
-      let targetPosition;
       let fragmentsBeforeImpact;
       window.putRockInTruckPath = () => {
         driveTarget = rocks.find(rock => !rock.userData.isCrystal && rock.userData.hitRadius >= 1);
-        moveGroundObject(driveTarget, 0.18, garageLocation.x, garageLocation.z + 24.5);
-        targetPosition = driveTarget.position.clone();
+        placeTestRock(driveTarget, garageLocation.x, garageLocation.z + 24.5);
         fragmentsBeforeImpact = rockFragmentIndex;
       };
       window.readTruckRockImpact = () => ({
-        displaced: driveTarget.position.distanceTo(targetPosition) > 10,
+        depleted: !driveTarget.visible,
         debris: rockFragmentIndex !== fragmentsBeforeImpact,
       });
       window.renderTruckSeat = () => {
@@ -356,7 +358,7 @@ test('the truck can be repaired, driven out of the garage, and parked at a saved
   const driven = await page.evaluate(() => window.readTruckDriving());
   expect(driven).toMatchObject({ outsideGarage: true, followingCamera: true });
   expect(driven.speed).toBeGreaterThan(5);
-  expect(await page.evaluate(() => window.readTruckRockImpact())).toEqual({ displaced: true, debris: true });
+  expect(await page.evaluate(() => window.readTruckRockImpact())).toEqual({ depleted: true, debris: true });
   expect(Math.abs(driven.wheelAngle)).toBeGreaterThan(0.1);
   await expect(truckHint).toBeDisabled();
   await page.keyboard.press('f');

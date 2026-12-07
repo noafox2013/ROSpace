@@ -1,13 +1,13 @@
-import './styles.css';
+import { setupOnlinePlay } from './online-play.js';
 import { controllerLookPixelsPerSecond, createPlayerGamepadReader, createTapHoldButton } from './gamepad.js';
 import { createGamepadCursor } from './gamepad-cursor.js';
 import { scrollMenuWithWheel } from './menu-scrolling.js';
 import { createSplitScreenPartner, partnerKeys } from './split-screen.js';
-import { duneHeight } from './dunes.js';
-import { desertLandformHeight } from './desert-landforms.js';
+import { hash2, smoothNoise, fbm } from './world-noise.js';
+import { sharedWorld } from './shared-world.js';
 import { createCopperMines, COPPER_ORE_YIELD } from './copper-mines.js';
 import { createGoldCaves, GOLD_YIELD } from './gold-caves.js';
-import { createTerrainTileWindow, fadeSceneryMaterial, wrapSceneryCoordinate } from './scenery-streaming.js';
+import { createTerrainTileWindow, fadeSceneryMaterial } from './scenery-streaming.js';
 import { createBuildingVisibility } from './building-visibility.js';
 import { createSandstorm } from './sandstorm.js';
 import { createTornadoFlight } from './sand-tornado.js';
@@ -18,7 +18,7 @@ import { canRepairTruck, repairTruck, TRUCK_CANISTER_COUNT, TRUCK_COPPER_COST } 
 const tornadoFlight = createTornadoFlight();
 const partnerTornadoFlight = createTornadoFlight();
 import { abandonedLocation, createAbandonedBuilding } from './abandoned-building.js';
-import { createServiceGarage, garageFloorClearance, garageGroundEdge, garageLocation } from './service-garage.js';
+import { createServiceGarage, garageLocation } from './service-garage.js';
 import { createTruckClimb } from './truck-boarding.js';
 import { createTruckDrive, truckOverlapsBox, TRUCK_HALF_LENGTH, TRUCK_HALF_WIDTH } from './truck-driving.js';
 import { createTruckMiningLaser } from './truck-mining-laser.js';
@@ -60,7 +60,7 @@ import { createIceLobsters } from './ice-lobsters.js';
 import { createCurseMessage, isCurseMessage } from './curse-message.js';
 import { createNaturalStoneGeometry, createNaturalStoneMaterial, stoneSupportHeight } from './natural-stone.js';
 import { createTerrainSurfaceMaterial } from './terrain-surface.js';
-import { ICE_BIOME_COVERAGE, sampleIceCoverage } from './terrain-biomes.js';
+import { ICE_BIOME_COVERAGE } from './terrain-biomes.js';
 import { createIceCrystals, SALT_YIELD } from './ice-crystals.js';
 import { createCloudNoiseTexture, daylightCloudShader } from './daylight-clouds.js';
 import { detailSceneSurfaces, surfaceFinish } from './surface-detail.js';
@@ -358,7 +358,7 @@ function saveGame() {
       partnerVitals: { health: playerDeaths[1] ? 100 : partnerVitals.health, cors: partnerVitals.cors,
         healthRecoveryDelay: partnerVitals.healthRecoveryDelay, fallDistance: partnerVitals.fallDistance },
       rocks: snapshotRocks(rocks),
-      partnerRocks: partnerRocks.length ? snapshotRocks(partnerRocks) : undefined,
+      worldVersion: worldLayout.version,
     });
     audio.play('buy');
     refreshLoadButton();
@@ -488,14 +488,7 @@ function loadGame() {
       sandworm.repel(true);
       curseMessage.showOnce(state.curseLifted ? freedomMessageText : curseWarningText);
     }
-    restoreRocks(rocks, saved.rocks);
-    restoreBlueCrystalGroups(blueCrystalGroups);
-    if (Array.isArray(saved.partnerRocks)) {
-      if (!partnerRocks.length) createPartnerRocks(splitScreenPartner.avatar.position);
-      restoreRocks(partnerRocks, saved.partnerRocks);
-      restoreBlueCrystalGroups(partnerBlueCrystalGroups);
-    }
-    updatePartnerRocks();
+    if (saved.worldVersion === worldLayout.version) restoreRocks(rocks, saved.rocks);
     copperMines.restore(saved.depletedCopperMines);
     caves.restore(saved.depletedGoldVeins);
     iceCrystals.restore(saved.depletedIceCrystals);
@@ -598,37 +591,6 @@ let watchtowerGrounded = false;
 
 bestEl.textContent = String(state.best);
 
-function hash2(x, z) {
-  const value = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
-  return value - Math.floor(value);
-}
-
-function smoothNoise(x, z) {
-  const x0 = Math.floor(x);
-  const z0 = Math.floor(z);
-  const fx = x - x0;
-  const fz = z - z0;
-  const sx = fx * fx * (3 - 2 * fx);
-  const sz = fz * fz * (3 - 2 * fz);
-  const a = hash2(x0, z0);
-  const b = hash2(x0 + 1, z0);
-  const c = hash2(x0, z0 + 1);
-  const d = hash2(x0 + 1, z0 + 1);
-  return THREE.MathUtils.lerp(THREE.MathUtils.lerp(a, b, sx), THREE.MathUtils.lerp(c, d, sx), sz);
-}
-
-function fbm(x, z) {
-  let value = 0;
-  let amplitude = 0.5;
-  let frequency = 0.055;
-  for (let octave = 0; octave < 5; octave += 1) {
-    value += (smoothNoise(x * frequency, z * frequency) - 0.5) * amplitude;
-    amplitude *= 0.52;
-    frequency *= 2.05;
-  }
-  return value;
-}
-
 function erosionMask(x, z) {
   const primary = Math.abs(Math.sin(z * 0.07 + fbm(x * 0.8, z * 0.45) * 5.6));
   const secondary = Math.abs(Math.sin(x * 0.11 - z * 0.035 + fbm(x * 0.35 + 22, z * 0.55 - 9) * 4.2));
@@ -637,36 +599,10 @@ function erosionMask(x, z) {
   return THREE.MathUtils.clamp(narrowCuts * 0.62 + crossCuts * 0.3, 0, 1);
 }
 
-function iceCoverageAt(x, z) {
-  return sampleIceCoverage(x, z, spacecraftSpawnZ);
-}
+const { terrainHeight, terrainClearance, iceCoverageAt, layout: worldLayout } = sharedWorld();
 
 function isInIceBiome(position) {
   return iceCoverageAt(position.x, position.z) >= ICE_BIOME_COVERAGE;
-}
-
-function terrainHeight(x, z) {
-  const ice = iceCoverageAt(x, z);
-  const broadUndulation = Math.sin(x * 0.035 + z * 0.022) * 0.18 + Math.cos(x * 0.026 - z * 0.031) * 0.14;
-  const crust = fbm(x, z) * 0.68 + fbm(x + 91, z - 37) * 0.24;
-  const lowHillNoise = smoothNoise(x * 0.012 + 11, z * 0.012 - 17);
-  const occasionalHill = Math.pow(THREE.MathUtils.smoothstep(lowHillNoise, 0.64, 0.96), 2.4) * 0.72;
-  const crackedCrust = (smoothNoise(x * 0.55, z * 0.55) - 0.5) * 0.16;
-  const compactedSoil = (smoothNoise(x * 0.11 - 21, z * 0.11 + 13) - 0.5) * 0.07;
-  const sandHeight = duneHeight(x, z);
-  const sandCover = THREE.MathUtils.smoothstep(sandHeight, 0, 2);
-  const relief = desertLandformHeight(x, z);
-  const crashSiteClearance = relief === 0 ? 0 : THREE.MathUtils.smoothstep(
-    Math.hypot(x - spacecraftLocation.x, z - spacecraftLocation.z), 16, 36);
-  const naturalHeight = broadUndulation * (1 - ice * 0.4)
-    + (crust + occasionalHill + crackedCrust + compactedSoil) * (1 - sandCover * 0.92) * (1 - ice * 0.65)
-    + sandHeight * (1 - ice * 0.26) + relief * crashSiteClearance * (1 - sandCover) * (1 - ice * 0.2) - 1.05;
-  const baseBlend = 1 - THREE.MathUtils.smoothstep(Math.hypot(x - baseLocation.x, z - baseLocation.z), 10 * baseLayout.scale, 18 * baseLayout.scale);
-  const abandonedBlend = 1 - THREE.MathUtils.smoothstep(Math.max(Math.abs(x - abandonedLocation.x) / 9, Math.abs(z - abandonedLocation.z) / 11), 1, 1.65);
-  const garageBlend = 1 - THREE.MathUtils.smoothstep(garageGroundEdge(x, z), 1, 1.55);
-  const outpostGround = THREE.MathUtils.lerp(THREE.MathUtils.lerp(naturalHeight, baseLocation.ground, baseBlend), abandonedLocation.ground, abandonedBlend);
-  const partnerGarageBlend = 1 - THREE.MathUtils.smoothstep(garageGroundEdge(x, z, partnerGarageLocation), 1, 1.55);
-  return THREE.MathUtils.lerp(outpostGround, garageLocation.ground, Math.max(garageBlend, partnerGarageBlend));
 }
 
 const renderer = new THREE.WebGLRenderer({
@@ -1206,19 +1142,6 @@ const materials = {
     metalness: 0.22,
   }),
   ground: createTerrainSurfaceMaterial({ iceBiomes: true }),
-  distantGround: new THREE.MeshStandardMaterial({
-    roughness: 0.99,
-    metalness: 0,
-    vertexColors: true,
-    fog: false,
-  }),
-  hill: surfaceFinish(new THREE.MeshStandardMaterial({
-    color: 0x8e5137,
-    roughness: 0.98,
-    metalness: 0,
-    emissive: 0x3a160d,
-    emissiveIntensity: 0.08,
-  }), 'mineral'),
   grass: new THREE.MeshStandardMaterial({
     color: 0x5d5a36,
     roughness: 0.96,
@@ -1265,34 +1188,6 @@ const materials = {
     roughness: 0.99,
     metalness: 0.01,
     flatShading: true,
-  }),
-  mountain: surfaceFinish(new THREE.MeshStandardMaterial({
-    color: 0x8f4a35,
-    roughness: 0.99,
-    metalness: 0,
-    flatShading: true,
-    fog: false,
-  }), 'mineral'),
-  mountainDark: surfaceFinish(new THREE.MeshStandardMaterial({
-    color: 0x5f2d22,
-    roughness: 1,
-    metalness: 0,
-    flatShading: true,
-    fog: false,
-  }), 'mineral'),
-  scree: surfaceFinish(new THREE.MeshStandardMaterial({
-    color: 0x9b573a,
-    roughness: 1,
-    metalness: 0,
-    flatShading: true,
-    fog: false,
-  }), 'mineral'),
-  mesaStrata: new THREE.MeshStandardMaterial({
-    color: 0x6d3828,
-    roughness: 1,
-    metalness: 0,
-    flatShading: true,
-    fog: false,
   }),
   dust: new THREE.MeshStandardMaterial({
     color: 0xd49a65,
@@ -1520,14 +1415,7 @@ function updateTerrainTileGeometry(tile, centerX, centerZ) {
     const localZ = positions.getZ(i);
     const worldX = x + centerX;
     const worldZ = localZ + centerZ;
-    // Keep terrain below building floors; include a margin for terrain triangles.
-    // Walking height stays on the floor through terrainHeight().
-    const baseEdge = Math.max(Math.abs(worldX - baseLocation.x), Math.abs(worldZ - baseLocation.z));
-    const floorClearance = 0.12 * (1 - THREE.MathUtils.smoothstep(baseEdge, 6.1 * baseLayout.scale, 7.1 * baseLayout.scale));
-    const abandonedEdge = Math.max(Math.abs(worldX - abandonedLocation.x) / 8.5, Math.abs(worldZ - abandonedLocation.z) / 10.5);
-    const abandonedClearance = 0.16 * (1 - THREE.MathUtils.smoothstep(abandonedEdge, 1, 1.25));
-    const garageClearance = Math.max(garageFloorClearance(worldX, worldZ), garageFloorClearance(worldX, worldZ, partnerGarageLocation));
-    const height = terrainHeight(worldX, worldZ) - Math.max(floorClearance, abandonedClearance, garageClearance);
+    const height = terrainHeight(worldX, worldZ) - terrainClearance(worldX, worldZ);
     positions.setY(i, height);
 
     const surfaceIce = terrainSurfaceAppearance(color, worldX, worldZ, height);
@@ -1558,7 +1446,6 @@ function createTerrainTile() {
   tile.receiveShadow = true;
   terrainTiles.push(tile);
   world.add(tile);
-  return tile;
   return tile;
 }
 
@@ -1598,444 +1485,30 @@ const dust = new THREE.Points(
 );
 scene.add(dust);
 
-const hills = [];
-function createHillGeometry(radius, height, seed) {
-  const rings = 9;
-  const segments = 22;
-  const positions = [];
-  const indices = [];
-
-  positions.push(0, height, 0);
-  for (let ring = 1; ring <= rings; ring += 1) {
-    const rNorm = ring / rings;
-    const falloff = Math.pow(Math.max(0, 1 - rNorm * rNorm), 1.35);
-    for (let segment = 0; segment < segments; segment += 1) {
-      const angle = (segment / segments) * Math.PI * 2;
-      const edgeNoise = 1 + (smoothNoise(Math.cos(angle) * 2.3 + seed, Math.sin(angle) * 2.3 - seed) - 0.5) * 0.2;
-      const r = radius * rNorm * edgeNoise;
-      const x = Math.cos(angle) * r;
-      const z = Math.sin(angle) * r;
-      const y = height * falloff + (smoothNoise(x * 0.18 + seed, z * 0.18 - seed) - 0.5) * height * 0.16 * (1 - rNorm);
-      positions.push(x, y, z);
-    }
-  }
-
-  for (let segment = 0; segment < segments; segment += 1) {
-    indices.push(0, 1 + segment, 1 + ((segment + 1) % segments));
-  }
-
-  for (let ring = 1; ring < rings; ring += 1) {
-    const current = 1 + (ring - 1) * segments;
-    const next = 1 + ring * segments;
-    for (let segment = 0; segment < segments; segment += 1) {
-      const a = current + segment;
-      const b = current + ((segment + 1) % segments);
-      const c = next + segment;
-      const d = next + ((segment + 1) % segments);
-      indices.push(a, c, b, b, c, d);
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-for (let i = 0; i < 0; i += 1) {
-  const side = i % 2 === 0 ? -1 : 1;
-  const x = side * THREE.MathUtils.randFloat(18, 54);
-  const z = THREE.MathUtils.randFloat(-104, 34);
-  const hill = new THREE.Mesh(
-    createHillGeometry(THREE.MathUtils.randFloat(3.6, 8.5), THREE.MathUtils.randFloat(0.32, 0.92), i * 3.17),
-    materials.hill,
-  );
-  hill.rotation.y = THREE.MathUtils.randFloat(0, Math.PI * 2);
-  hill.position.set(x, terrainHeight(x, z) + 0.025, z);
-  hill.castShadow = false;
-  hill.receiveShadow = false;
-  hill.userData = { speedFactor: THREE.MathUtils.randFloat(0.45, 0.75) };
-  hills.push(hill);
-  world.add(hill);
-}
-
-const mountains = [];
-
-function createMountainGeometry(radius, height, seed) {
-  const rings = 12;
-  const segments = 28;
-  const positions = [];
-  const indices = [];
-
-  positions.push(0, height * 0.74, 0);
-  for (let ring = 1; ring <= rings; ring += 1) {
-    const rNorm = ring / rings;
-    const shelf = Math.sin(rNorm * Math.PI * 5.5 + seed) * 0.045;
-    const plateau = rNorm < 0.24 ? 0.74 : THREE.MathUtils.lerp(0.74, 0, Math.pow((rNorm - 0.24) / 0.76, 0.7));
-    const terrace = Math.floor(plateau * 6) / 6;
-    for (let segment = 0; segment < segments; segment += 1) {
-      const angle = (segment / segments) * Math.PI * 2;
-      const ridgeNoise = smoothNoise(Math.cos(angle) * 3.5 + seed, Math.sin(angle) * 3.5 - seed);
-      const jagged = 1 + (ridgeNoise - 0.5) * 0.18 + shelf;
-      const r = radius * rNorm * jagged * (1.15 + rNorm * 0.42);
-      const x = Math.cos(angle) * r;
-      const z = Math.sin(angle) * r;
-      const weathering = (smoothNoise(x * 0.08 + seed, z * 0.08 - seed) - 0.5) * height * 0.09;
-      const y = height * Math.max(0, terrace) + weathering * Math.max(0.15, 1 - rNorm);
-      positions.push(x, Math.max(0, y), z);
-    }
-  }
-
-  for (let segment = 0; segment < segments; segment += 1) {
-    indices.push(0, 1 + segment, 1 + ((segment + 1) % segments));
-  }
-
-  for (let ring = 1; ring < rings; ring += 1) {
-    const current = 1 + (ring - 1) * segments;
-    const next = 1 + ring * segments;
-    for (let segment = 0; segment < segments; segment += 1) {
-      const a = current + segment;
-      const b = current + ((segment + 1) % segments);
-      const c = next + segment;
-      const d = next + ((segment + 1) % segments);
-      indices.push(a, c, b, b, c, d);
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-function createMountainCluster(seed) {
-  const group = new THREE.Group();
-  const peakCount = THREE.MathUtils.randInt(4, 7);
-  const colliders = [];
-
-  for (let peak = 0; peak < peakCount; peak += 1) {
-    const radius = THREE.MathUtils.randFloat(14.5, 26.5) * (peak === 0 ? 1.28 : 0.92);
-    const height = THREE.MathUtils.randFloat(8.5, 18.5) * (peak === 0 ? 1.18 : 0.9);
-    const positionX = (peak - peakCount / 2) * THREE.MathUtils.randFloat(14, 24) + THREE.MathUtils.randFloatSpread(6);
-    const positionZ = THREE.MathUtils.randFloatSpread(22);
-    const mountain = new THREE.Mesh(
-      createMountainGeometry(radius, height, seed + peak * 7.31),
-      peak % 2 === 0 ? materials.mountain : materials.mountainDark,
-    );
-    mountain.position.set(positionX, 0, positionZ);
-    mountain.scale.set(1.55 + peak * 0.05, 0.58 + peak * 0.02, 1.2);
-    mountain.rotation.y = THREE.MathUtils.randFloat(0, Math.PI * 2);
-    mountain.castShadow = true;
-    mountain.receiveShadow = true;
-    group.add(mountain);
-    colliders.push({
-      x: positionX,
-      z: positionZ,
-      radius: radius * 1.08,
-    });
-  }
-
-  for (let stone = 0; stone < 24; stone += 1) {
-    const angle = THREE.MathUtils.randFloat(0, Math.PI * 2);
-    const distance = THREE.MathUtils.randFloat(20, 58);
-    const scree = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(THREE.MathUtils.randFloat(0.28, 1.85), stone % 4 === 0 ? 0 : 1),
-      materials.scree,
-    );
-    scree.position.set(Math.cos(angle) * distance, THREE.MathUtils.randFloat(0.04, 0.18), Math.sin(angle) * distance);
-    scree.scale.set(THREE.MathUtils.randFloat(1.6, 4.8), THREE.MathUtils.randFloat(0.25, 0.75), THREE.MathUtils.randFloat(1.2, 3.9));
-    scree.rotation.set(THREE.MathUtils.randFloat(0, Math.PI), THREE.MathUtils.randFloat(0, Math.PI), THREE.MathUtils.randFloat(0, Math.PI));
-    scree.castShadow = true;
-    scree.receiveShadow = true;
-    group.add(scree);
-  }
-
-  group.userData = {
-    speedFactor: 1,
-    colliders,
-  };
-  return group;
-}
-
-function createMesaRidgeGeometry(width, depth, height, seed) {
-  const segments = 28;
-  const verticalSegments = 10;
-  const halfWidth = width / 2;
-  const halfDepth = depth / 2;
-  const positions = [];
-  const indices = [];
-  const topHeights = [];
-
-  for (let i = 0; i <= segments; i += 1) {
-    const t = i / segments;
-    const x = THREE.MathUtils.lerp(-halfWidth, halfWidth, t);
-    const plateau = Math.floor(smoothNoise(seed + i * 0.39, seed - 4) * 4) / 4;
-    const weathering = (smoothNoise(seed - 10 + i * 0.7, seed + i * 0.21) - 0.5) * height * 0.12;
-    const edgeDrop = Math.pow(Math.abs(t - 0.5) * 2, 1.7) * height * 0.34;
-    topHeights.push(THREE.MathUtils.clamp(height * (0.76 + plateau * 0.1) - edgeDrop + weathering, height * 0.18, height * 0.94));
-  }
-
-  function addCliffFace(z, zSign) {
-    const start = positions.length / 3;
-    for (let i = 0; i <= segments; i += 1) {
-      const t = i / segments;
-      const x = THREE.MathUtils.lerp(-halfWidth, halfWidth, t);
-      const topY = topHeights[i];
-      const cliffCut = (smoothNoise(seed + i * 0.31, seed + zSign * 8.7) - 0.5) * 1.8;
-      const edgeSign = t < 0.5 ? -1 : 1;
-      const edgeFan = Math.pow(Math.abs(t - 0.5) * 2, 1.55) * width * 0.08 * edgeSign;
-
-      for (let j = 0; j <= verticalSegments; j += 1) {
-        const v = j / verticalSegments;
-        const skirt = Math.pow(1 - v, 1.35);
-        const ledge = Math.sin(v * Math.PI * 9.5 + seed + i * 0.28) * 0.42 * (1 - v * 0.22);
-        const faceRelief = (smoothNoise(seed + i * 0.44, seed + j * 0.53 + zSign * 3.2) - 0.5) * 1.1;
-        const y = topY * Math.pow(v, 0.86);
-        positions.push(
-          x + cliffCut * skirt * 0.35 + edgeFan * skirt,
-          y,
-          z + (ledge + faceRelief + skirt * depth * 0.22) * zSign,
-        );
-      }
-    }
-
-    for (let i = 0; i < segments; i += 1) {
-      for (let j = 0; j < verticalSegments; j += 1) {
-        const a = start + i * (verticalSegments + 1) + j;
-        const b = a + 1;
-        const c = start + (i + 1) * (verticalSegments + 1) + j;
-        const d = c + 1;
-        if (zSign > 0) {
-          indices.push(a, c, b, b, c, d);
-        } else {
-          indices.push(a, b, c, b, d, c);
-        }
-      }
-    }
-
-    return start;
-  }
-
-  const frontStart = addCliffFace(halfDepth, 1);
-  const backStart = addCliffFace(-halfDepth, -1);
-
-  for (let i = 0; i < segments; i += 1) {
-    const frontA = frontStart + i * (verticalSegments + 1) + verticalSegments;
-    const frontB = frontStart + (i + 1) * (verticalSegments + 1) + verticalSegments;
-    const backA = backStart + i * (verticalSegments + 1) + verticalSegments;
-    const backB = backStart + (i + 1) * (verticalSegments + 1) + verticalSegments;
-    indices.push(frontA, frontB, backA, frontB, backB, backA);
-  }
-
-  const frontLeftBottom = frontStart;
-  const frontLeftTop = frontStart + verticalSegments;
-  const backLeftBottom = backStart;
-  const backLeftTop = backStart + verticalSegments;
-  const frontRightBottom = frontStart + segments * (verticalSegments + 1);
-  const frontRightTop = frontRightBottom + verticalSegments;
-  const backRightBottom = backStart + segments * (verticalSegments + 1);
-  const backRightTop = backRightBottom + verticalSegments;
-  indices.push(frontLeftBottom, frontLeftTop, backLeftBottom, frontLeftTop, backLeftTop, backLeftBottom);
-  indices.push(frontRightBottom, backRightBottom, frontRightTop, frontRightTop, backRightBottom, backRightTop);
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-function createMesaApronGeometry(width, depth, height, seed) {
-  const segments = 28;
-  const apronRows = 5;
-  const halfWidth = width / 2;
-  const positions = [];
-  const indices = [];
-
-  function addApron(zSign) {
-    const start = positions.length / 3;
-
-    for (let row = 0; row <= apronRows; row += 1) {
-      const u = row / apronRows;
-      const spread = 1 + u * 0.34;
-      const z = zSign * (depth / 2 + depth * (0.22 + u * 0.82));
-      for (let i = 0; i <= segments; i += 1) {
-        const t = i / segments;
-        const edgeFade = THREE.MathUtils.smoothstep(Math.min(t, 1 - t), 0.01, 0.12);
-        const x = THREE.MathUtils.lerp(-halfWidth, halfWidth, t) * spread;
-        const rumple = (smoothNoise(seed + i * 0.43, seed + row * 0.71 + zSign * 12) - 0.5) * height * 0.035;
-        const fanHeight = height * 0.105 * Math.pow(1 - u, 1.55) * edgeFade;
-        positions.push(x, fanHeight + rumple - u * 0.22, z);
-      }
-    }
-
-    for (let row = 0; row < apronRows; row += 1) {
-      for (let i = 0; i < segments; i += 1) {
-        const a = start + row * (segments + 1) + i;
-        const b = a + 1;
-        const c = start + (row + 1) * (segments + 1) + i;
-        const d = c + 1;
-        if (zSign > 0) {
-          indices.push(a, c, b, b, c, d);
-        } else {
-          indices.push(a, b, c, b, d, c);
-        }
-      }
-    }
-  }
-
-  addApron(1);
-  addApron(-1);
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
-}
-
-function createMesaRange(seed, width, depth, height, material) {
-  const group = new THREE.Group();
-  const main = new THREE.Mesh(createMesaRidgeGeometry(width, depth, height, seed), material);
-  main.castShadow = true;
-  main.receiveShadow = true;
-  group.add(main);
-
-  const apron = new THREE.Mesh(createMesaApronGeometry(width * 1.04, depth, height, seed + 31), materials.scree);
-  apron.position.y = -0.12;
-  apron.castShadow = false;
-  apron.receiveShadow = true;
-  group.add(apron);
-
-  const cap = new THREE.Mesh(
-    createMesaRidgeGeometry(width * 0.3, depth * 0.48, height * 0.24, seed + 17),
-    materials.mountainDark,
-  );
-  cap.position.set(width * (smoothNoise(seed + 3, seed + 9) - 0.5) * 0.42, height * 0.55, -depth * 0.16);
-  cap.scale.y = 0.62;
-  cap.castShadow = true;
-  cap.receiveShadow = true;
-  group.add(cap);
-
-  for (let band = 0; band < 9; band += 1) {
-    const bandWidth = width * THREE.MathUtils.randFloat(0.28, 0.86);
-    const strata = new THREE.Mesh(new THREE.BoxGeometry(bandWidth, 0.38, 0.26), materials.mesaStrata);
-    strata.position.set(
-      THREE.MathUtils.randFloatSpread(width * 0.18),
-      height * THREE.MathUtils.lerp(0.18, 0.73, band / 8),
-      depth / 2 + 0.34 + band * 0.015,
-    );
-    strata.rotation.z = THREE.MathUtils.randFloatSpread(0.018);
-    strata.castShadow = false;
-    strata.receiveShadow = true;
-    group.add(strata);
-  }
-
-  for (let wash = 0; wash < 12; wash += 1) {
-    const washHeight = height * THREE.MathUtils.randFloat(0.22, 0.62);
-    const ravine = new THREE.Mesh(new THREE.BoxGeometry(THREE.MathUtils.randFloat(0.45, 1.1), washHeight, 0.38), materials.mountainDark);
-    ravine.position.set(
-      THREE.MathUtils.randFloatSpread(width * 0.78),
-      washHeight * 0.46 + height * THREE.MathUtils.randFloat(0.05, 0.16),
-      depth / 2 + 0.54,
-    );
-    ravine.rotation.z = THREE.MathUtils.randFloatSpread(0.18);
-    ravine.castShadow = false;
-    ravine.receiveShadow = true;
-    group.add(ravine);
-  }
-
-  for (let toe = 0; toe < 6; toe += 1) {
-    const toeWidth = width * THREE.MathUtils.randFloat(0.06, 0.14);
-    const toeMesh = new THREE.Mesh(
-      createHillGeometry(toeWidth, height * THREE.MathUtils.randFloat(0.055, 0.12), seed + toe * 5.9),
-      toe % 2 === 0 ? materials.scree : materials.mountain,
-    );
-    toeMesh.position.set(
-      THREE.MathUtils.randFloatSpread(width * 0.86),
-      -0.04,
-      depth * THREE.MathUtils.randFloat(0.48, 0.92),
-    );
-    toeMesh.scale.set(1.8, 0.82, THREE.MathUtils.randFloat(0.5, 0.9));
-    toeMesh.rotation.y = THREE.MathUtils.randFloatSpread(0.42);
-    toeMesh.castShadow = false;
-    toeMesh.receiveShadow = true;
-    group.add(toeMesh);
-  }
-
-  return group;
-}
-
-function createDistantMesaGround(width, depth, centerZ) {
-  const geometry = new THREE.PlaneGeometry(width, depth, 64, 14);
-  geometry.rotateX(-Math.PI / 2);
-  const positions = geometry.attributes.position;
-  const colors = new Float32Array(positions.count * 3);
-
-  for (let i = 0; i < positions.count; i += 1) {
-    const worldX = positions.getX(i);
-    const worldZ = positions.getZ(i) + centerZ;
-    const lowRise = THREE.MathUtils.clamp((fbm(worldX * 0.45 + 11, worldZ * 0.35 - 7) + 0.55) * 0.75, 0, 1);
-    positions.setY(i, terrainHeight(worldX, worldZ) - 0.18 + lowRise * 0.42);
-
-    const color = rustBase.clone();
-    const mineralNoise = smoothNoise(worldX * 0.04 + 5, worldZ * 0.04 - 12);
-    color.lerp(rustLight, THREE.MathUtils.clamp((mineralNoise - 0.3) * 0.28, 0, 0.18));
-    color.lerp(washDark, THREE.MathUtils.clamp((1 - mineralNoise) * 0.18, 0, 0.14));
-    colors[i * 3] = color.r;
-    colors[i * 3 + 1] = color.g;
-    colors[i * 3 + 2] = color.b;
-  }
-
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.computeVertexNormals();
-
-  const ground = new THREE.Mesh(geometry, materials.distantGround);
-  ground.position.z = centerZ;
-  ground.receiveShadow = true;
-  return ground;
-}
-
-const mesaRangeLayout = [];
-
-for (const [x, z, width, depth, height, seed] of mesaRangeLayout) {
-  const mesa = createMesaRange(seed, width, depth, height, materials.mountain);
-  mesa.position.set(x, terrainHeight(x, z) - 0.18, z);
-  mesa.rotation.y = (smoothNoise(seed, seed + 4) - 0.5) * 0.16;
-  world.add(mesa);
-}
-
 const naturalRockMaterials = [materials.rock, materials.rockDark, materials.rockLight]
   .map((base,index) => createNaturalStoneMaterial(base,index));
 
 const rocks = [];
-const partnerRocks = [];
-const partnerBlueCrystalGroups = [];
-const stonePlacement = { height: 0.18, spawnRange: 146, minimumDistance: 14, streamRange: 184 };
-const copperMines = createCopperMines(world, footprintGroundHeight, (x, z) =>
-  garageGroundEdge(x, z) >= 1.15 && duneHeight(x, z) < 0.5 && [baseLocation, abandonedLocation, spacecraftLocation, watchtowerLocation, treasureLocation]
-    .every(site => Math.hypot(x - site.x, z - site.z) > 28));
-const iceCrystals = createIceCrystals(world, terrainHeight,
-  (x, z) => iceCoverageAt(x, z) >= 0.72, createCrystalGeometry);
-const miningTargets = () => [...rocks, ...partnerRocks, ...copperMines.deposits(), ...iceCrystals.deposits(), ...caves.deposits()];
-for (let i = 0; i < 150; i += 1) {
-  const side = i % 2 === 0 ? -1 : 1;
-  const x = side * THREE.MathUtils.randFloat(4.6, 40);
-  const z = THREE.MathUtils.randFloat(-116, 24);
-  const rockRadius = THREE.MathUtils.randFloat(0.18, 1.25);
+const copperMines = createCopperMines(world, footprintGroundHeight, () => true,
+  (x, z) => worldLayout.copper[`${x},${z}`]);
+const iceCrystals = createIceCrystals(world, terrainHeight, () => true, createCrystalGeometry,
+  (x, z) => worldLayout.ice[`${x},${z}`]);
+const miningTargets = () => [...rocks, ...copperMines.deposits(), ...iceCrystals.deposits(), ...caves.deposits()];
+
+for (const [i, [x, z]] of worldLayout.rocks.entries()) {
+  const random = sceneryRandom(i + 1000);
+  const rockRadius = random(0.18, 1.25);
   const geometry = createNaturalStoneGeometry(i * 7.13,rockRadius);
   const rock = new THREE.Mesh(geometry, naturalRockMaterials[i % naturalRockMaterials.length]);
-  rock.scale.set(THREE.MathUtils.randFloat(1, 1.85), THREE.MathUtils.randFloat(i % 5 === 0 ? 0.42 : 0.7, i % 5 === 0 ? 0.7 : 1.3), THREE.MathUtils.randFloat(0.75, 1.7));
-  rock.rotation.set(THREE.MathUtils.randFloatSpread(0.2), THREE.MathUtils.randFloat(0, Math.PI * 2), THREE.MathUtils.randFloatSpread(0.2));
+  rock.scale.set(random(1, 1.85), random(i % 5 === 0 ? 0.42 : 0.7, i % 5 === 0 ? 0.7 : 1.3), random(0.75, 1.7));
+  rock.rotation.set(random(-0.1, 0.1), random(0, Math.PI * 2), random(-0.1, 0.1));
   rock.updateMatrix();
   const groundOffset = stoneSupportHeight(geometry,rock.matrix) - Math.min(0.08,rockRadius * 0.15);
   rock.position.set(x,footprintGroundHeight(x,z)+groundOffset,z);
   rock.castShadow = true;
   rock.receiveShadow = true;
   rock.userData = {
-    speedFactor: THREE.MathUtils.randFloat(0.82, 1.04),
+    speedFactor: random(0.82, 1.04),
     hitRadius: rockRadius * Math.max(rock.scale.x, rock.scale.y, rock.scale.z) * 1.35,
     groundOffset,
     stoneMaterialIndex: i % naturalRockMaterials.length,
@@ -2046,7 +1519,7 @@ for (let i = 0; i < 150; i += 1) {
   world.add(rock);
 }
 
-// One rare violet deposit shares the area with ordinary rocks and small blue crystals.
+// Violet deposits use the same fixed layout as the other mineral deposits.
 const crystalMaterial = surfaceFinish(new THREE.MeshPhysicalMaterial({
   color: 0xc3a0e8, emissive: 0x351452, emissiveIntensity: 0.4,
   roughness: 0.22, metalness: 0, flatShading: true,
@@ -2111,7 +1584,7 @@ function createCrystalGeometry(seed, height, radius, tint = 0x7945ae, highlight 
 }
 
 const crystals = [];
-for (let i = 0; i < 1; i += 1) {
+for (const [x, z] of worldLayout.violetCrystals) {
   const deposit = new THREE.Group();
   const matrix = new THREE.Mesh(new THREE.DodecahedronGeometry(1.15, 1), naturalRockMaterials[0]);
   matrix.scale.set(1.3, 0.32, 1.1);
@@ -2132,9 +1605,7 @@ for (let i = 0; i < 1; i += 1) {
     crystal.castShadow = crystal.receiveShadow = true;
     deposit.add(crystal);
   }
-  const angle = i * 2.4;
-  deposit.position.set(Math.cos(angle) * (45 + i * 18), 0, Math.sin(angle) * (45 + i * 18));
-  deposit.position.y = terrainHeight(deposit.position.x, deposit.position.z) + 0.18;
+  deposit.position.set(x, terrainHeight(x, z) + 0.18, z);
   deposit.userData = { isCrystal: true, hitRadius: 1.8, speedFactor: 1 };
   crystals.push(deposit);
   rocks.push(deposit);
@@ -2147,7 +1618,8 @@ blueCrystalMaterial.emissive.setHex(0x0b438a);
 blueCrystalMaterial.onBeforeCompile = crystalMaterial.onBeforeCompile;
 const blueCrystalGroups = [];
 for (let index = 0; index < 8; index++) {
-  const cluster = { x: 0, z: 0, placed: false, members: [] };
+  const [x, z] = worldLayout.blueCrystals[index];
+  const cluster = { x, z, members: [] };
   blueCrystalGroups.push(cluster);
   const count = 5 + Math.floor(hash2(index + 71, 13) * 4);
   for (let member = 0; member < count; member++) {
@@ -2162,83 +1634,35 @@ for (let index = 0; index < 8; index++) {
     crystal.castShadow = crystal.receiveShadow = true;
     crystal.userData = { isCrystal: true, isBlueCrystal: true, cluster: index, hitRadius: radius * 1.4,
       offsetX: Math.cos(angle) * spread, offsetZ: Math.sin(angle) * spread };
+    const cx = x + crystal.userData.offsetX;
+    const cz = z + crystal.userData.offsetZ;
+    crystal.position.set(cx, terrainHeight(cx, cz) + 0.04, cz);
     cluster.members.push(crystal);
     rocks.push(crystal);
     world.add(crystal);
   }
 }
 
-function placeBlueCrystalGroup(cluster, origin, range = 146, minDistance = 18, entering = false) {
-  // Keep a nearby group discoverable; spread the others across the surrounding world.
-  const nearby = cluster === blueCrystalGroups[0] || cluster === partnerBlueCrystalGroups[0];
-  const scatterRange = !entering && nearby ? Math.min(range, 48) : range;
-  const groups = [...blueCrystalGroups, ...partnerBlueCrystalGroups];
-  const solidRocks = [...rocks, ...partnerRocks].filter(rock => !rock.userData.isBlueCrystal && rock.visible);
-  for (let attempt = 0; attempt < 120; attempt++) {
-    const { x, z } = scatterOffset(scatterRange, entering);
-    const px = origin.x + x;
-    const pz = origin.z + z;
-    if (Math.hypot(px - origin.x, pz - origin.z) < minDistance) continue;
-    if (groups.some(other => other !== cluster && other.placed && Math.hypot(px - other.x, pz - other.z) < 10)) continue;
-    const blocked = cluster.members.some(crystal => {
-      const cx = px + crystal.userData.offsetX, cz = pz + crystal.userData.offsetZ;
-      return (Math.abs(cx - baseLocation.x) < 12 * baseLayout.scale + 3 && Math.abs(cz - baseLocation.z) < 12 * baseLayout.scale + 3)
-        || (Math.abs(cx - abandonedLocation.x) < 14 && Math.abs(cz - abandonedLocation.z) < 17)
-        || garageGroundEdge(cx, cz) < 1.15
-        || Math.hypot(cx - spacecraft.group.position.x, cz - spacecraft.group.position.z) < 12
-        || Math.hypot(cx-watchtowerLocation.x,cz-watchtowerLocation.z)<8
-        || Math.hypot(cx-treasureLocation.x,cz-treasureLocation.z)<4
-        || solidRocks.some(rock => Math.hypot(cx - rock.position.x, cz - rock.position.z) < (rock.userData.hitRadius || 1) + 0.5);
-    });
-    if (blocked) continue;
-    cluster.x = px; cluster.z = pz; cluster.placed = true;
-    for (const crystal of cluster.members) {
-      const cx = px + crystal.userData.offsetX, cz = pz + crystal.userData.offsetZ;
-      crystal.position.set(cx, terrainHeight(cx, cz) + 0.04, cz);
-      crystal.visible = true;
-      crystal.userData.depleted = false;
-      crystal.userData.laserDamage = 0;
-      clearRockProgress(crystal);
-    }
-    return;
-  }
-}
-
-function resetBlueCrystalGroups(origin) {
-  for (const cluster of blueCrystalGroups) cluster.placed = false;
-  for (const cluster of blueCrystalGroups) placeBlueCrystalGroup(cluster, origin);
-}
-
-function restoreBlueCrystalGroups(groups) {
-  for (const cluster of groups) {
-    cluster.x = cluster.members.reduce((sum, crystal) => sum + crystal.position.x - crystal.userData.offsetX, 0) / cluster.members.length;
-    cluster.z = cluster.members.reduce((sum, crystal) => sum + crystal.position.z - crystal.userData.offsetZ, 0) / cluster.members.length;
-    cluster.placed = true;
-  }
-}
-
 function snapshotRocks(deposits) {
-  return deposits.map(rock => ({ position: rock.position.toArray(), damage: rock.userData.laserDamage || 0,
-    ...(rock.userData.isBlueCrystal ? { visible: !rock.userData.depleted } : {}) }));
+  return deposits.map(rock => ({ damage: rock.userData.laserDamage || 0, visible: rock.visible }));
 }
 
 function restoreRocks(deposits, saved) {
-  if (!Array.isArray(saved)) return;
-  saved.forEach((entry, index) => {
-    const rock = deposits[index];
-    if (!rock || !Array.isArray(entry?.position) || entry.position.length !== 3 || !entry.position.every(Number.isFinite)) return;
-    rock.position.fromArray(entry.position);
-    if (!rock.userData.isCrystal) {
-      rock.position.y = footprintGroundHeight(rock.position.x, rock.position.z) + rock.userData.groundOffset;
-    }
-    rock.userData.laserDamage = Number.isFinite(entry.damage) ? entry.damage : 0;
-    if (rock.userData.isBlueCrystal) {
-      rock.userData.depleted = entry.visible === false;
-      rock.visible = !rock.userData.depleted;
-    }
-  });
+  for (const [index, rock] of deposits.entries()) {
+    const entry = saved?.[index];
+    rock.userData.laserDamage = Number.isFinite(entry?.damage) ? entry.damage : 0;
+    rock.visible = entry?.visible !== false;
+    clearRockProgress(rock);
+  }
 }
-resetBlueCrystalGroups({ x: 0, z: playerMovement.startZ });
+
+// Mesh variation is independent of the placement data and of gameplay randomness.
+function sceneryRandom(seed) {
+  return (min, max) => {
+    const sample = THREE.MathUtils.seededRandom(seed++);
+    return min + (max - min) * sample;
+  };
+}
 
 // Render the inventory thumbnail from the same geometry and material as the world.
 const inventoryImages = new Map();
@@ -2360,7 +1784,7 @@ function findWeaponSurfaceHit(origin, direction, distance, ignore = null, shoote
   const wormTargets = sandworm.getLaserTargets();
   const caveSurfaces = caves.surfaces();
   for (const surface of caveSurfaces) surface.updateWorldMatrix(true, true);
-  const hit = rockImpactRay.intersectObjects([...targets.filter(rock => rock.visible), ...activeTerrain, ...caveSurfaces, ...mountains, ...buildingAndTruck.filter(object => object !== ignore), ...(state.treasureExcavated?[spaceTreasure.body]:[]), ...wormTargets], true)[0];
+  const hit = rockImpactRay.intersectObjects([...targets.filter(rock => rock.visible), ...activeTerrain, ...caveSurfaces, ...buildingAndTruck.filter(object => object !== ignore), ...(state.treasureExcavated?[spaceTreasure.body]:[]), ...wormTargets], true)[0];
   if (shooter && isSplitScreenActive()) {
     const target = shooter === state ? partnerVitals : state;
     const occupied = target === state ? truckRide || aboardSpacecraft : partnerVehicles?.mode;
@@ -2470,11 +1894,7 @@ function updateImpactSparks(delta) {
   }
 }
 
-const grassTufts = [];
-const grassPlacement = { height: 0.015, spawnRange: 100, minimumDistance: 3, streamRange: 132, fadeStart: 76, fadeEnd: 127 };
-const partnerGrass = new THREE.Group();
-partnerGrass.visible = false;
-world.add(partnerGrass);
+const grassPlacement = { height: 0.015, fadeStart: 76, fadeEnd: 127 };
 const grassWindTime = { value: 0 };
 const naturalGrassMaterial = surfaceFinish(new THREE.MeshStandardMaterial({
   vertexColors: true, roughness: 0.94, metalness: 0, side: THREE.DoubleSide,
@@ -2502,25 +1922,26 @@ const grassDepthMaterial = new THREE.MeshDepthMaterial({
 });
 grassDepthMaterial.onBeforeCompile = applyGrassWind;
 
-for (let i = 0; i < 660; i += 1) {
+for (const [i, [x, z]] of worldLayout.grass.entries()) {
+  const random = sceneryRandom(i * 256 + 100000);
   const positions = [];
   const colors = [];
   const indices = [];
-  const bladeCount = THREE.MathUtils.randInt(11, 18);
-  const tuftHeight = THREE.MathUtils.randFloat(0.5, 1.05);
+  const bladeCount = Math.floor(random(11, 19));
+  const tuftHeight = random(0.5, 1.05);
   const rootColor = new THREE.Color(0x333c20);
   const green = new THREE.Color(0x737b42);
   const straw = new THREE.Color(0xb5a16a);
   for (let blade = 0; blade < bladeCount; blade += 1) {
-    const angle = Math.random() * Math.PI * 2;
+    const angle = random(0, Math.PI * 2);
     const outwardX = Math.sin(angle);
     const outwardZ = Math.cos(angle);
-    const rootX = THREE.MathUtils.randFloatSpread(0.22);
-    const rootZ = THREE.MathUtils.randFloatSpread(0.22);
-    const height = tuftHeight * THREE.MathUtils.randFloat(0.45, 1.25);
-    const width = THREE.MathUtils.randFloat(0.018, 0.038);
-    const bend = THREE.MathUtils.randFloat(0.14, 0.46);
-    const tipColor = green.clone().lerp(straw, THREE.MathUtils.randFloat(0.1, 0.95));
+    const rootX = random(-0.11, 0.11);
+    const rootZ = random(-0.11, 0.11);
+    const height = tuftHeight * random(0.45, 1.25);
+    const width = random(0.018, 0.038);
+    const bend = random(0.14, 0.46);
+    const tipColor = green.clone().lerp(straw, random(0.1, 0.95));
     const start = positions.length / 3;
     // Folded, tapered ribbons curve outward from a tightly rooted crown.
     for (let segment = 0; segment <= 6; segment += 1) {
@@ -2567,16 +1988,13 @@ for (let i = 0; i < 660; i += 1) {
   geometry.computeBoundingSphere();
   geometry.boundingSphere.radius += 0.12;
   const tuft = new THREE.Mesh(geometry, naturalGrassMaterial);
-  const x = THREE.MathUtils.randFloatSpread(150);
-  const z = THREE.MathUtils.randFloatSpread(190);
   tuft.position.set(x, terrainHeight(x, z) + grassPlacement.height, z);
-  tuft.rotation.y = Math.random() * Math.PI * 2;
+  tuft.rotation.y = random(0, Math.PI * 2);
   tuft.castShadow = true;
   // Folded, wind-deformed ribbons otherwise shadow themselves with unstable
   // depth comparisons. Keep their cast shadows on the terrain instead.
   tuft.receiveShadow = false;
   tuft.customDepthMaterial = grassDepthMaterial;
-  grassTufts.push(tuft);
   world.add(tuft);
 }
 
@@ -2600,7 +2018,7 @@ const alienWildlife = createAlienWildlife(scene, terrainHeight, {
 });
 const iceLobsters = createIceLobsters(scene, terrainHeight,
   (x, z) => iceCoverageAt(x, z) >= ICE_BIOME_COVERAGE,
-  (x, z) => [...rocks, ...partnerRocks, ...iceCrystals.deposits()].some(rock =>
+  (x, z) => [...rocks, ...iceCrystals.deposits()].some(rock =>
     rock.visible && Math.hypot(x - rock.position.x, z - rock.position.z) < (rock.userData.hitRadius || 1) + 0.88));
 const wildlifeMouth = new THREE.Vector3();
 function feedSandworm() {
@@ -3766,16 +3184,9 @@ function shatterRock(rock, impactPosition, effectsAudio = audio) {
   if (isIceCrystal || rock.userData.goldId) return;
   if (rock.userData.copperId) {
     copperMines.mine(rock);
-  } else if (rock.userData.isBlueCrystal) {
-    rock.userData.depleted = true;
+  } else {
     rock.visible = false;
     rock.userData.laserDamage = 0;
-  } else if (rock.userData.partnerScenery && rock.userData.isCrystal) {
-    placePartnerRock(rock, splitScreenPartner.avatar.position);
-  } else {
-    const { x, z } = scatterOffset(stonePlacement.streamRange, true);
-    const origin = rock.userData.partnerScenery ? splitScreenPartner.avatar.position : ship.position;
-    moveGroundObject(rock, stonePlacement.height, origin.x + x, origin.z + z);
   }
 }
 
@@ -4246,11 +3657,7 @@ const clock = new THREE.Clock();
 function resetGame() {
   for (const { dialog } of inventoryWindows) dialog.close();
   astronautCustomizer.restore();
-  for (const rock of partnerRocks) rock.removeFromParent();
-  partnerRocks.length = 0;
-  partnerBlueCrystalGroups.length = 0;
-  partnerGrass.clear();
-  partnerGrass.visible = false;
+  restoreRocks(rocks);
   for (const { buy, sell } of tradingWindows) {
     sell.close();
     buy.close();
@@ -4924,65 +4331,12 @@ function setLaserActive(event, active) {
 
 }
 
-function scatterOffset(range, atEdge = false) {
-  let x = THREE.MathUtils.randFloatSpread(range * 2);
-  let z = THREE.MathUtils.randFloatSpread(range * 2);
-  if (atEdge) {
-    const edge = THREE.MathUtils.randFloat(range - 4, range);
-    if (Math.abs(x) > Math.abs(z)) x = Math.sign(x) * edge;
-    else z = Math.sign(z) * edge;
-  }
-  return { x, z };
-}
-
-function getScatterPositionAroundPlayer(range, minDistance, origin) {
-  let x = origin.x;
-  let z = origin.z;
-
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const offset = scatterOffset(range);
-    x = origin.x + offset.x;
-    z = origin.z + offset.z;
-    if (Math.hypot(x - origin.x, z - origin.z) >= minDistance) break;
-  }
-
-  return { x, z };
-}
-
-function placeGroundObjectAroundPlayer(object, yOffset, range = 128, minDistance = 12, origin = ship.position) {
-  const { x, z } = getScatterPositionAroundPlayer(range, minDistance, origin);
-  moveGroundObject(object, yOffset, x, z);
-}
-
-function moveGroundObject(object, yOffset, x, z) {
-  if (object.userData.laserDamage !== undefined) object.userData.laserDamage = 0;
-  clearRockProgress(object);
-  positionGroundObject(object, yOffset, x, z);
-}
-
-function positionGroundObject(object, yOffset, x, z) {
-  object.position.x = x;
-  object.position.z = z;
-  const ground = object.userData.groundOffset === undefined ? terrainHeight(x,z) : footprintGroundHeight(x,z);
-  object.position.y = ground + (object.userData.groundOffset ?? yOffset);
-  if (object.material === naturalGrassMaterial) {
-    object.userData.grassGrows = hash2(x, z) >= iceCoverageAt(x, z);
-    object.visible = object.userData.grassGrows;
-  }
-}
-
-function recycleGroundObjectAroundPlayer(object, yOffset, range, origin = ship.position) {
-  const x = wrapSceneryCoordinate(object.position.x, origin.x, range);
-  const z = wrapSceneryCoordinate(object.position.z, origin.z, range);
-  if (x !== object.position.x || z !== object.position.z) moveGroundObject(object, yOffset, x, z);
-}
-
 const rockCollisionBounds = new THREE.Box3();
 function resolveRockCollisions(position = ship.position, flightHeight = state.flightHeight, previous = position) {
   const playerRadius = 0.38;
   // Repeat once so neighboring rocks cannot push the player into each other.
   for (let pass = 0; pass < 2; pass += 1) {
-    for (const rock of [...rocks, ...partnerRocks]) {
+    for (const rock of [...rocks]) {
       if (!rock.visible) continue;
       const reach = (rock.userData.hitRadius || 1) + playerRadius + 1;
       if (Math.abs(position.x - rock.position.x) > reach
@@ -5012,37 +4366,6 @@ function resolveRockCollisions(position = ship.position, flightHeight = state.fl
         if (edge.x !== undefined) position.x = edge.x;
         else position.z = edge.z;
       }
-    }
-  }
-}
-
-function resolveMountainCollisions() {
-  const playerRadius = 0.85;
-  const localShipPosition = new THREE.Vector3();
-  const localResolvedPosition = new THREE.Vector3();
-
-  for (const mountain of mountains) {
-    localShipPosition.copy(ship.position);
-    mountain.worldToLocal(localShipPosition);
-    localResolvedPosition.copy(localShipPosition);
-
-    for (const collider of mountain.userData.colliders) {
-      const radius = collider.radius + playerRadius / mountain.scale.x;
-      const dx = localResolvedPosition.x - collider.x;
-      const dz = localResolvedPosition.z - collider.z;
-      const distance = Math.hypot(dx, dz);
-      if (distance >= radius) continue;
-
-      const pushX = distance > 0.001 ? dx / distance : Math.sin(state.faceYaw + Math.PI);
-      const pushZ = distance > 0.001 ? dz / distance : Math.cos(state.faceYaw + Math.PI);
-      localResolvedPosition.x = collider.x + pushX * radius;
-      localResolvedPosition.z = collider.z + pushZ * radius;
-    }
-
-    if (!localResolvedPosition.equals(localShipPosition)) {
-      mountain.localToWorld(localResolvedPosition);
-      ship.position.x = localResolvedPosition.x;
-      ship.position.z = localResolvedPosition.z;
     }
   }
 }
@@ -5083,21 +4406,6 @@ function resetSceneryAroundPlayer() {
   resetDustAroundPlayer();
   sandworm.reset(ship.position, state.faceYaw, state.crystals >= 5 || (isSplitScreenActive() && partnerVitals.crystals >= 5));
 
-  for (const tuft of grassTufts) {
-    placeGroundObjectAroundPlayer(tuft, grassPlacement.height, grassPlacement.spawnRange, grassPlacement.minimumDistance);
-  }
-  for (const hill of hills) {
-    placeGroundObjectAroundPlayer(hill, 0.025, 158, 32);
-  }
-  for (const mountain of mountains) {
-    placeGroundObjectAroundPlayer(mountain, 0.02, 940, 520);
-  }
-  for (const rock of rocks) {
-    if (!rock.userData.isBlueCrystal) {
-      placeGroundObjectAroundPlayer(rock, stonePlacement.height, stonePlacement.spawnRange, stonePlacement.minimumDistance);
-    }
-  }
-  resetBlueCrystalGroups(ship.position);
   copperMines.update(ship.position, partnerWorldPosition());
   iceCrystals.update(ship.position, partnerWorldPosition());
 }
@@ -5482,8 +4790,6 @@ function updateGame(delta) {
     || (abandonedBuilding.inside(ship.position) && ship.position.y < abandonedLocation.ground + 6.9);
   const wormContact = updateWorldSandworm(delta, shelteredFromWorm);
   if (applyWormContact(wormContact)) return;
-  clearBaseApproach();
-  resolveMountainCollisions();
   resolveRockCollisions();
   spaceTreasure.resolve(ship.position,state);
   if (aboardSpacecraft) ship.position.copy(spacecraft.exit);
@@ -5567,32 +4873,6 @@ function updateNearbyScenery(delta) {
   updateFootEffects(delta);
   updateRockFragments(delta);
 
-  for (const tuft of grassTufts) {
-    recycleGroundObjectAroundPlayer(tuft, grassPlacement.height, grassPlacement.streamRange);
-  }
-
-  for (const hill of hills) {
-    recycleGroundObjectAroundPlayer(hill, 0.025, 164);
-  }
-
-  for (const mountain of mountains) {
-    recycleGroundObjectAroundPlayer(mountain, 0.02, 1040);
-  }
-
-  for (const rock of rocks) {
-    if (!rock.userData.isBlueCrystal) recycleGroundObjectAroundPlayer(rock, stonePlacement.height, stonePlacement.streamRange);
-  }
-  updateBlueCrystalGroups(blueCrystalGroups, ship.position);
-}
-
-function updateBlueCrystalGroups(groups, position) {
-  for (const cluster of groups) {
-    const distance = Math.max(Math.abs(cluster.x - position.x), Math.abs(cluster.z - position.z));
-    if (!cluster.placed || distance > 152 || cluster.members.every(crystal => crystal.userData.depleted)) {
-      const entering = cluster.placed && distance < 304;
-      placeBlueCrystalGroup(cluster, position, entering ? 152 : 146, 32, entering);
-    }
-  }
 }
 
 function updateCameraDrawDistance() {
@@ -5608,78 +4888,6 @@ function isSplitScreenActive() {
 
 function partnerWorldPosition() {
   return isSplitScreenActive() ? splitScreenPartner.avatar.position : undefined;
-}
-
-function placePartnerRock(rock, position) {
-  if (rock.userData.isCrystal) {
-    const offset = scatterOffset(56, true);
-    moveGroundObject(rock, stonePlacement.height, position.x + offset.x, position.z + offset.z);
-  } else {
-    placeGroundObjectAroundPlayer(rock, stonePlacement.height, stonePlacement.spawnRange, stonePlacement.minimumDistance, position);
-  }
-}
-
-function createPartnerRocks(position) {
-  for (const original of rocks) {
-    if (original.userData.isBlueCrystal) continue;
-    const rock = original.clone();
-    rock.userData.partnerScenery = true;
-    placePartnerRock(rock, position);
-    world.add(rock);
-    partnerRocks.push(rock);
-  }
-  for (const cluster of blueCrystalGroups) {
-    const members = cluster.members.map(original => {
-      const crystal = original.clone();
-      crystal.visible = false;
-      crystal.userData.depleted = false;
-      world.add(crystal);
-      partnerRocks.push(crystal);
-      return crystal;
-    });
-    partnerBlueCrystalGroups.push({ x: 0, z: 0, placed: false, members });
-  }
-}
-
-function updatePartnerRocks() {
-  const position = partnerWorldPosition();
-  if (!position || Math.hypot(position.x - ship.position.x, position.z - ship.position.z) <= 150) {
-    for (const rock of partnerRocks) rock.visible = false;
-    return;
-  }
-  if (!partnerRocks.length) createPartnerRocks(position);
-  for (const rock of partnerRocks) {
-    if (rock.userData.isBlueCrystal) continue;
-    rock.visible = true;
-    if (rock.userData.isCrystal) {
-      if (Math.max(Math.abs(rock.position.x - position.x), Math.abs(rock.position.z - position.z)) > stonePlacement.streamRange) placePartnerRock(rock, position);
-    } else recycleGroundObjectAroundPlayer(rock, stonePlacement.height, stonePlacement.streamRange, position);
-  }
-  updateBlueCrystalGroups(partnerBlueCrystalGroups, position);
-  for (const cluster of partnerBlueCrystalGroups) {
-    for (const crystal of cluster.members) crystal.visible = cluster.placed && !crystal.userData.depleted;
-  }
-}
-
-function updatePartnerGrass() {
-  const position = partnerWorldPosition();
-  const { height, spawnRange, minimumDistance, streamRange, fadeStart } = grassPlacement;
-  partnerGrass.visible = Boolean(position && Math.max(Math.abs(position.x - ship.position.x), Math.abs(position.z - ship.position.z)) > spawnRange - fadeStart);
-  if (!partnerGrass.visible) return;
-
-  if (!partnerGrass.children.length) {
-    for (const original of grassTufts) {
-      const tuft = original.clone();
-      tuft.customDepthMaterial = original.customDepthMaterial;
-      placeGroundObjectAroundPlayer(tuft, height, spawnRange, minimumDistance, position);
-      partnerGrass.add(tuft);
-    }
-  }
-  for (const tuft of partnerGrass.children) {
-    recycleGroundObjectAroundPlayer(tuft, height, streamRange, position);
-    const primaryDistance = Math.max(Math.abs(tuft.position.x - ship.position.x), Math.abs(tuft.position.z - ship.position.z));
-    tuft.visible = tuft.userData.grassGrows && primaryDistance > streamRange;
-  }
 }
 
 function primaryViewWidth() {
@@ -5724,8 +4932,6 @@ function syncSplitScreenLayout() {
   }
   updateViewAspects();
   updateTerrainAroundPlayer();
-  updatePartnerRocks();
-  updatePartnerGrass();
 }
 
 function setSplitScreen(enabled, saved, savedY) {
@@ -5907,8 +5113,6 @@ function togglePartnerWeapon() {
 
 function updateSplitScreenPartner(delta) {
   if (!isSplitScreenActive()) return;
-  updatePartnerRocks();
-  updatePartnerGrass();
   if (playerDeaths[1]) {
     partnerTradeHint.hidden = partnerVehicleHint.hidden = true;
     splitScreenPartner.stop();
@@ -6158,10 +5362,13 @@ const partnerNameTag = document.querySelector('#partner-name-tag');
 
 function updatePlayerNameTags() {
   const width = primaryViewWidth();
-  const available = isSplitScreenActive() && !globalDialog();
+  const remote = onlinePlay.remote;
+  const split = isSplitScreenActive();
+  const available = (split || remote) && !globalDialog();
+  if (remote && partnerNameTag.textContent !== remote.name) partnerNameTag.textContent = remote.name;
   const views = [
-    [primaryNameTag, ship, splitScreenPartner.camera, width, innerWidth - width, !truckRide && !aboardSpacecraft],
-    [partnerNameTag, splitScreenPartner.avatar, camera, 0, width, true],
+    [primaryNameTag, ship, splitScreenPartner.camera, width, innerWidth - width, split && !truckRide && !aboardSpacecraft],
+    [partnerNameTag, splitScreenPartner.avatar, camera, 0, width, split || splitScreenPartner.avatar.visible],
   ];
   for (const [tag, player, view, offset, viewWidth, visible] of views) {
     tag.hidden = !available || !visible || Boolean(playerPanel(view === splitScreenPartner.camera));
@@ -6428,6 +5635,7 @@ function animate() {
     updateGame(delta);
   }
   updateSplitScreenPartner(simulationPaused ? 0 : delta);
+  updateOnlineExplorer(delta);
   const insideTruckCab = truckRide?.phase === 'seated' && garage.isTruckDoorClosed();
   const truckListenerInside = insideTruckCab && !truckRide.thirdPerson;
   audio.setCockpit(truckListenerInside
@@ -6589,7 +5797,7 @@ window.addEventListener('blur', () => {
 });
 function handleGameKeyDown(event) {
   if (event.target?.closest?.('#trailer-button, #trailer-menu')) return;
-  if (event.target?.matches?.('[data-player-name]')) return;
+  if (event.target?.matches?.('[data-player-name]') || document.querySelector('#online-menu').open) return;
   if (event.code === 'Enter' && event.target?.closest?.('.trading-window[open]')) return;
   const targetInventory = event.target?.closest?.('.inventory-window[open]');
   const focusedInventory = targetInventory && inventoryWindows.find(({ dialog }) => dialog === targetInventory);
@@ -6811,6 +6019,8 @@ document.querySelector('#resume-button').addEventListener('click', () => pauseMe
 splitScreenToggle.addEventListener('change', () => setSplitScreen(splitScreenToggle.checked));
 document.querySelector('#quit-button').addEventListener('click', () => {
   if (!saveGame()) return;
+  onlinePlay.leave();
+  splitScreenToggle.disabled = false;
   if (truckRide) finishTruckExit(true);
   state.running = false;
   syncSplitScreenLayout();
@@ -6892,14 +6102,85 @@ trailerMenu.addEventListener('close', () => {
   trailerButton.focus();
 });
 
+function onlinePose(playing) {
+  const round = value => Math.round(value * 1000) / 1000;
+  const moving = playing && !isSleeping && !globalDialog() && !playerPanel();
+  return {
+    x: round(ship.position.x), y: round(ship.position.y), z: round(ship.position.z),
+    yaw: round(Math.atan2(Math.sin(ship.rotation.y), Math.cos(ship.rotation.y))),
+    pitch: round(THREE.MathUtils.clamp(state.cameraPitch, -Math.PI / 2, Math.PI / 2)),
+    gait: moving ? round(THREE.MathUtils.clamp(state.gaitBlend, 0, 1)) : 0,
+    sprint: moving ? round(THREE.MathUtils.clamp(state.sprintBlend, 0, 1)) : 0,
+    direction: moving ? Math.sign(state.depthVelocity) : 0,
+    height: round(Math.max(0, state.flightHeight)),
+    burn: moving ? round(THREE.MathUtils.clamp(state.jetpackBurn, 0, 1)) : 0,
+    playing,
+  };
+}
+
+const onlinePlay = setupOnlinePlay({
+  version: worldLayout.version,
+  getPose: onlinePose,
+  getName: () => nameInputs[0].value,
+  start(host, name) {
+    nameInputs[0].value = name;
+    startOrRestartRun();
+    splitScreenToggle.disabled = true;
+    if (!host) {
+      const heading = state.faceYaw;
+      restoreDeathPosition({
+        x: ship.position.x + Math.sin(heading) * 5,
+        z: ship.position.z + Math.cos(heading) * 5,
+        yaw: heading - Math.PI,
+      });
+    }
+    onlinePlay.send(performance.now());
+  },
+});
+const onlineTarget = new THREE.Vector3();
+let onlinePeerId;
+
+function updateOnlineExplorer(delta) {
+  if (!onlinePlay.active) return;
+  onlinePlay.send(performance.now());
+  const remote = onlinePlay.remote;
+  const avatar = splitScreenPartner.avatar;
+  avatar.visible = Boolean(remote && state.running);
+  if (!avatar.visible) {
+    onlinePeerId = undefined;
+    return;
+  }
+
+  const pose = remote.pose;
+  onlineTarget.set(pose.x, pose.y, pose.z);
+  if (onlinePeerId !== remote.uid || avatar.position.distanceToSquared(onlineTarget) > 20 ** 2) {
+    avatar.position.copy(onlineTarget);
+    avatar.rotation.set(0, pose.yaw, 0);
+    onlinePeerId = remote.uid;
+  } else {
+    avatar.position.lerp(onlineTarget, 1 - Math.exp(-16 * delta));
+    avatar.rotation.y = dampAngle(avatar.rotation.y, pose.yaw, 16, delta);
+  }
+  const remoteState = partnerPose.state;
+  Object.assign(remoteState, {
+    flightHeight: pose.height, flightVelocity: 0, jetpackBurn: pose.burn,
+    cameraPitch: pose.pitch, depthVelocity: pose.gait * pose.direction, steerVelocity: 0,
+    faceYaw: avatar.rotation.y, cameraOrbitYaw: avatar.rotation.y,
+  });
+  partnerPose.watchtowerGrounded = false;
+  partnerPose.sampleTerrain = false;
+  partnerPose.aimingLaser = false;
+  updateAstronautPose(delta, pose.gait, pose.direction || 1, pose.sprint, 0, partnerPose);
+  applyAstronautLean(0, 0, remoteState, avatar, partnerPose.motion);
+  animateJetpackExhaust(delta, remoteState, partnerFlames, partnerNozzles);
+}
+
 resize();
 sandworm.reset(ship.position, state.faceYaw, state.crystals >= 5);
 overlay.classList.add('visible');
 detailSceneSurfaces(scene);
 for (const [palette, start, end] of [
   [[naturalGrassMaterial], grassPlacement.fadeStart, grassPlacement.fadeEnd],
-  [[materials.hill], 124, 154],
-  [[materials.mountain, materials.mountainDark, materials.scree], 760, 925],
   [[...naturalRockMaterials, crystalMaterial], 104, 174],
   [[blueCrystalMaterial], 100, 145],
 ]) {
@@ -6927,7 +6208,7 @@ for (const material of alienWildlife.distanceMaterials) {
   });
 }
 sceneRayTracing.prepareMaterials(scene);
-animate();
+requestAnimationFrame(animate);
 
 // Capture C before gameplay shortcuts, while leaving save-name typing untouched.
 window.addEventListener('keydown', (event) => {
@@ -6965,36 +6246,6 @@ document.querySelector('#delete-save-confirm').addEventListener('click', () => {
     document.querySelector('#delete-save-error').hidden = false;
   }
 });
-
-function clearBaseApproach() {
-  const garages = isSplitScreenActive() ? [garageLocation, partnerGarageLocation] : [garageLocation];
-  const distantGrass = partnerGrass.visible ? partnerGrass.children : [];
-  for (const object of [...rocks, ...partnerRocks.filter(rock => rock.visible), ...grassTufts, ...distantGrass, ...hills]) {
-    if (object.userData.isBlueCrystal) continue;
-    const position = object.position;
-    const isGrass = object.material === naturalGrassMaterial;
-    const isRock = !isGrass && (rocks.includes(object) || object.userData.partnerScenery);
-    const height = isGrass ? grassPlacement.height : isRock ? stonePlacement.height : 0.02;
-    if (Math.hypot(position.x - watchtowerLocation.x, position.z - watchtowerLocation.z) < 9) {
-      positionGroundObject(object, height, watchtowerLocation.x + (position.x < watchtowerLocation.x ? -12 : 12), position.z);
-    }
-    if (Math.hypot(position.x - treasureLocation.x, position.z - treasureLocation.z) < 4) {
-      positionGroundObject(object, height, treasureLocation.x + (position.x < treasureLocation.x ? -6 : 6), position.z);
-    }
-    if (Math.abs(position.x - abandonedLocation.x) < 11 && Math.abs(position.z - abandonedLocation.z) < 14) {
-      positionGroundObject(object, height, abandonedLocation.x + (position.x < abandonedLocation.x ? -16 : 16), position.z);
-    }
-    for (const location of garages) {
-      if (garageGroundEdge(position.x, position.z, location) >= 1.15) continue;
-      const side = position.z < location.z ? -1 : 1;
-      moveGroundObject(object, height, position.x, location.z + 2 + side * 22);
-    }
-    const clearance = hills.includes(object) ? 60 : 12 * baseLayout.scale;
-    if (Math.abs(position.x) < clearance && Math.abs(position.z - baseLocation.z) < clearance) {
-      positionGroundObject(object, height, position.x + (position.x < 0 ? -clearance - 4 : clearance + 4), position.z);
-    }
-  }
-}
 
 const truckClimbCameraOffset = new THREE.Vector3(3.55, 2.18, 3.72);
 const truckClimbLookTarget = new THREE.Vector3();
@@ -7113,7 +6364,7 @@ function truckTouchesStructure(pose, halfWidth, halfLength, height = 6.1, ownTru
 }
 
 function* truckRockContacts(pose, halfWidth, halfLength, minimumRadius = 0) {
-  for (const rock of [...rocks, ...partnerRocks]) {
+  for (const rock of [...rocks]) {
     const radius = rock.userData.hitRadius ?? 0;
     if (!rock.visible || radius <= 0 || radius < minimumRadius || Math.abs(rock.position.x - pose.x) > radius + 8
       || Math.abs(rock.position.z - pose.z) > radius + 8) continue;
@@ -7168,7 +6419,6 @@ function driveSpaceTruck(delta) {
   const locked = playerPanel() || !garage.isTruckDoorClosed();
   const throttle = locked ? 0 : THREE.MathUtils.clamp(Number(forward) - Number(backward) - controllerInput.y, -1, 1);
   const steer = locked ? 0 : THREE.MathUtils.clamp(Number(left) - Number(right) - controllerInput.x, -1, 1);
-  clearBaseApproach();
   const pose = truckDrive.state;
   const { x, z } = pose;
   truckDrive.update(delta, throttle, steer, locked || activeKeys.has('space') || controllerInput.jetpack || touch.has('brake'), truckDriveBlocked);

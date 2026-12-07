@@ -12,7 +12,7 @@ test('jogging keeps knees connected and feet above ground through a complete str
       window.auditJog = () => {
         // Measure stride clearance against a level surface, independently of the spawn slope.
         const floorHeight = terrainHeight(ship.position.x, ship.position.z);
-        terrainHeight = () => floorHeight;
+        caves.groundForExplorer = () => floorHeight;
         state.running = true;
         state.flightHeight = state.jetpackBurn = state.flightVelocity = 0;
         state.depthVelocity = 1; state.steerVelocity = 0;

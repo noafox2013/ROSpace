@@ -108,6 +108,7 @@
         <span id="treasure-compass-marker" aria-label="Space-Schatztruhe" hidden></span>
       </div>
       <div id="primary-name-tag" class="player-name-tag" data-player-name-label="0" hidden></div>
+      <p id="online-status" role="status" hidden></p>
       <div id="partner-name-tag" class="player-name-tag" data-player-name-label="1" hidden></div>
       <button id="grave-hint" type="button" hidden>F / X/□ · Sachen aus dem Grab holen</button>
       <div id="first-person-crosshair" class="crosshair" aria-hidden="true" hidden></div>
@@ -153,18 +154,19 @@
         <h1 id="overlay-title">Rust Mesa</h1>
         <p id="overlay-copy">Dein Raumschiff ist abgestürzt. Berge den Treibstofftank aus dem verlassenen Gebäude und finde mit dem Wachturm die Landestütze in einer vergrabenen Space-Schatztruhe. Für die Reparatur brauchst du außerdem 20 Kupfer für die Landestütze, 100 Salz und 30 Kristalle plus 20 blaue Kristalle.</p>
         <div class="start-actions">
-          <button id="start-button" type="button">Start run</button>
+          <button id="start-button" type="button" disabled>Start run</button>
           <button id="trailer-button" type="button" aria-haspopup="dialog">Gameplay-Trailer</button>
         </div>
         <div class="player-names">
           <label>Spieler 1 <input data-player-name maxlength="24" placeholder="Spieler 1" autocomplete="off" /></label>
           <label>Spieler 2 <input data-player-name maxlength="24" placeholder="Spieler 2" autocomplete="off" /></label>
         </div>
-        <button id="split-screen-start" type="button">Zu zweit starten</button>
+        <button id="split-screen-start" type="button" disabled>Zu zweit starten</button>
+        <button id="online-play" type="button" disabled>Online spielen</button>
         <label id="load-slot-label" for="load-slot" hidden>Spielstand auswählen</label>
         <select id="load-slot" hidden></select>
         <small id="load-delete-hint" hidden>Spielstand auswählen · C zum Löschen</small>
-        <button id="load-button" type="button" hidden>Spielstand laden</button>
+        <button id="load-button" type="button" hidden disabled>Spielstand laden</button>
       </section>
 
       <dialog id="trailer-menu" aria-labelledby="trailer-title">
@@ -174,6 +176,24 @@
         </header>
         <video id="gameplay-trailer" aria-labelledby="trailer-title" controls playsinline preload="none" tabindex="0"></video>
         <p id="trailer-error" role="status" hidden>Der Trailer konnte nicht geladen werden.</p>
+      </dialog>
+
+      <dialog id="online-menu" aria-labelledby="online-title">
+        <h2 id="online-title">Online spielen</h2>
+        <form id="online-form">
+          <label for="online-name">Spielername</label>
+          <input id="online-name" maxlength="24" autocomplete="off" />
+          <label for="online-invite">Raumlink oder Code</label>
+          <input id="online-invite" autocomplete="off" spellcheck="false" />
+          <div class="online-actions">
+            <button id="online-create" type="button">Raum erstellen</button>
+            <button id="online-join" type="submit">Raum beitreten</button>
+            <button id="online-copy" type="button" hidden>Einladungslink kopieren</button>
+            <button id="online-enter" type="button" hidden>Spielwelt betreten</button>
+            <button id="online-cancel" type="button">Zurück</button>
+          </div>
+        </form>
+        <p id="online-message" role="status"></p>
       </dialog>
 
       <dialog id="pause-menu" aria-labelledby="pause-title">
@@ -202,6 +222,7 @@
         <select id="save-slot" disabled></select>
         <label for="save-name">Name des Spielstands</label>
         <input id="save-name" type="text" maxlength="60" value="Mein Spielstand" autocomplete="off" />
+        <button id="online-pause-copy" type="button" hidden>Einladungslink kopieren</button>
         <button id="quit-button" type="button">Speichern & beenden</button>
         <p id="save-message" role="status">Spielstände werden in diesem Browser gespeichert.</p>
           </div>
